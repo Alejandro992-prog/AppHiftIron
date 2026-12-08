@@ -145,9 +145,9 @@ export default function PercentageCalculatorModal({ isOpen, onClose, initialData
           width: '100%',
           maxWidth: '520px',
           maxHeight: '92vh',
-          background: 'radial-gradient(circle at 50% 0%, #1e132e 0%, #0d0d14 100%)',
+          background: '#ffffff',
           borderRadius: '24px 24px 0 0',
-          borderTop: '2px solid rgba(255, 45, 120, 0.4)',
+          borderTop: '2px solid var(--brand-purple)',
           borderLeft: '1px solid var(--border-subtle)',
           borderRight: '1px solid var(--border-subtle)',
           overflowY: 'auto',
@@ -155,7 +155,7 @@ export default function PercentageCalculatorModal({ isOpen, onClose, initialData
           display: 'flex',
           flexDirection: 'column',
           gap: '16px',
-          boxShadow: '0 -10px 40px rgba(0, 0, 0, 0.6)'
+          boxShadow: 'var(--shadow-lg)'
         }}
       >
         {/* Header */}
@@ -175,7 +175,7 @@ export default function PercentageCalculatorModal({ isOpen, onClose, initialData
               <Percent size={18} />
             </div>
             <div>
-              <h2 style={{ fontSize: '17px', fontWeight: '900', color: '#ffffff', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <h2 style={{ fontSize: '17px', fontWeight: '900', color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
                 Calculadora % 1RM & Discos
               </h2>
               <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: 0 }}>
@@ -222,9 +222,9 @@ export default function PercentageCalculatorModal({ isOpen, onClose, initialData
               onChange={(e) => handleSelectExercise(e.target.value)}
               style={{
                 width: '100%',
-                background: 'var(--bg-surface)',
-                border: '1px solid var(--border-medium)',
-                color: '#ffffff',
+                background: '#ffffff',
+                border: '1.5px solid var(--border-subtle)',
+                color: 'var(--text-primary)',
                 padding: '9px 12px',
                 borderRadius: 'var(--radius-sm)',
                 fontSize: '13px',
@@ -255,9 +255,9 @@ export default function PercentageCalculatorModal({ isOpen, onClose, initialData
                   onChange={(e) => setOneRepMax(parseFloat(e.target.value) || 0)}
                   style={{
                     flex: 1,
-                    background: 'var(--bg-surface)',
-                    border: '1.5px solid var(--brand-pink)',
-                    color: '#ffffff',
+                    background: '#ffffff',
+                    border: '1.5px solid var(--brand-purple-border)',
+                    color: 'var(--text-primary)',
                     padding: '8px 10px',
                     borderRadius: 'var(--radius-sm)',
                     fontSize: '16px',
@@ -328,7 +328,7 @@ export default function PercentageCalculatorModal({ isOpen, onClose, initialData
               fontSize: '44px',
               fontWeight: '900',
               fontFamily: 'monospace, var(--font-heading)',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               lineHeight: 1
             }}>
               {roundedTargetWeight}

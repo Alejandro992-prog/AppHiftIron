@@ -601,7 +601,7 @@ export default function PrivacyAndDataModal({ isOpen, onClose }) {
                     outline: 'none',
                     width: '100%',
                     fontSize: '13px',
-                    color: '#ffffff'
+                    color: 'var(--text-primary)'
                   }}
                 />
                 <button
@@ -641,7 +641,7 @@ export default function PrivacyAndDataModal({ isOpen, onClose }) {
                     outline: 'none',
                     width: '100%',
                     fontSize: '13px',
-                    color: '#ffffff'
+                    color: 'var(--text-primary)'
                   }}
                 />
               </div>

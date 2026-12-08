@@ -636,10 +636,10 @@ export default function ReadinessCheckinModal({ isOpen, onClose }) {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: 'var(--radius-xs)',
-                    background: 'var(--bg-secondary)',
+                    background: '#ffffff',
                     border: '1px solid rgba(239, 68, 68, 0.4)',
                     fontSize: '11.5px',
-                    color: '#ffffff'
+                    color: '#0f172a'
                   }}
                 />
               </div>

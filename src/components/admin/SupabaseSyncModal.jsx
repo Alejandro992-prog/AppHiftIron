@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Database, 
   CheckCircle2, 
@@ -82,35 +83,42 @@ export default function SupabaseSyncModal({ isOpen, onClose }) {
   const envTemplate = `VITE_SUPABASE_URL=https://tu-proyecto.supabase.co
 VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
 
-  return (
+  const modalContent = (
     <div style={{
       position: 'fixed',
       top: 0,
       left: 0,
       right: 0,
       bottom: 0,
-      backgroundColor: 'rgba(0, 0, 0, 0.85)',
+      width: '100vw',
+      height: '100vh',
+      height: '100dvh',
+      backgroundColor: 'rgba(15, 23, 42, 0.65)',
       backdropFilter: 'blur(8px)',
       WebkitBackdropFilter: 'blur(8px)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      zIndex: 100,
-      padding: '16px'
+      zIndex: 999999,
+      padding: '16px',
+      overflowY: 'auto'
     }}>
       <div 
-        className="animate-fade-in"
+        className="modal-card-accessible animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
           maxWidth: '560px',
           maxHeight: '90vh',
+          maxHeight: '90dvh',
           overflowY: 'auto',
-          backgroundColor: 'var(--bg-secondary)',
+          backgroundColor: '#ffffff',
           borderRadius: 'var(--radius-xl)',
           border: '1px solid var(--border-subtle)',
-          boxShadow: '0 20px 40px rgba(0, 0, 0, 0.6)',
+          boxShadow: '0 25px 60px -15px rgba(15, 23, 42, 0.35)',
           display: 'flex',
-          flexDirection: 'column'
+          flexDirection: 'column',
+          margin: 'auto'
         }}
       >
         {/* Header */}
@@ -120,7 +128,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          background: 'linear-gradient(135deg, rgba(62, 207, 142, 0.1) 0%, rgba(13, 13, 20, 0.8) 100%)'
+          background: 'linear-gradient(135deg, rgba(62, 207, 142, 0.12) 0%, rgba(255, 255, 255, 0.9) 100%)'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={{
@@ -136,7 +144,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
               <Database size={20} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '900', color: '#ffffff' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '900', color: 'var(--text-primary)' }}>
                 Conexión con Supabase
               </h3>
               <p style={{ margin: 0, fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -212,7 +220,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
                   borderRadius: 'var(--radius-md)',
                   background: 'var(--bg-surface)',
                   border: '1px solid var(--border-subtle)',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   fontSize: '11px',
                   fontWeight: '700',
                   cursor: 'pointer',
@@ -275,7 +283,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
                 1
               </div>
               <div style={{ flex: 1 }}>
-                <strong style={{ color: '#ffffff' }}>Ejecuta el Script SQL en Supabase:</strong>
+                <strong style={{ color: 'var(--text-primary)' }}>Ejecuta el Script SQL en Supabase:</strong>
                 <p style={{ margin: '3px 0 0', color: 'var(--text-secondary)', fontSize: '11px', lineHeight: '1.4' }}>
                   Abre tu proyecto en <a href="https://supabase.com/dashboard" target="_blank" rel="noreferrer" style={{ color: '#3ECF8E', textDecoration: 'underline' }}>supabase.com</a>, ve a la sección <strong>SQL Editor</strong> y pega el contenido del archivo <code>supabase_schema.sql</code> generado en la raíz del proyecto.
                 </p>
@@ -300,7 +308,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
                 2
               </div>
               <div style={{ flex: 1 }}>
-                <strong style={{ color: '#ffffff' }}>Pega las credenciales en tu archivo .env:</strong>
+                <strong style={{ color: 'var(--text-primary)' }}>Pega las credenciales en tu archivo .env:</strong>
                 <p style={{ margin: '3px 0 6px', color: 'var(--text-secondary)', fontSize: '11px', lineHeight: '1.4' }}>
                   En Supabase ve a <strong>Project Settings -&gt; API</strong> y copia el <em>Project URL</em> y el <em>anon public key</em>:
                 </p>
@@ -352,7 +360,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
                 3
               </div>
               <div style={{ flex: 1 }}>
-                <strong style={{ color: '#ffffff' }}>Sincronización en la Nube:</strong>
+                <strong style={{ color: 'var(--text-primary)' }}>Sincronización en la Nube:</strong>
                 <p style={{ margin: '3px 0 0', color: 'var(--text-secondary)', fontSize: '11px', lineHeight: '1.4' }}>
                   Una vez guardado el archivo <code>.env</code>, pulsa el botón de abajo para subir todas las rutinas actuales, atletas y PRs de la app a tu base de datos de Supabase.
                 </p>
@@ -420,7 +428,7 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
               borderRadius: 'var(--radius-md)',
               background: 'var(--bg-secondary)',
               border: '1px solid var(--border-subtle)',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               fontSize: '12px',
               fontWeight: '700',
               cursor: 'pointer'
@@ -432,4 +440,6 @@ VITE_SUPABASE_ANON_KEY=tu-anon-public-key-aqui`;
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

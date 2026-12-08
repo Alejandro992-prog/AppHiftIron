@@ -9,8 +9,11 @@ import {
   fetchConsentsFromSupabase,
   upsertConsentsInSupabase,
   requestPasswordReset,
-  updateUserPassword
+  updateUserPassword,
+  updateAthleteRenewalDateInSupabase,
+  updateAthleteGroupInSupabase
 } from '../services/supabaseService';
+import { membershipService } from '../services/membershipService';
 import { supabase, isSupabaseConfigured, initialAuthFlowType } from '../lib/supabase';
 import { safeLogger } from '../utils/validators';
 
@@ -31,6 +34,9 @@ export function AuthProvider({ children }) {
 
   // Sesión de coach original cuando se previsualiza la app como alumno
   const [coachSessionUser, setCoachSessionUser] = useState(null);
+
+  // Suscripción activa del atleta
+  const [currentSubscription, setCurrentSubscription] = useState(null);
 
   // RGPD & LOPDGDD Consents state: { [userId]: { terms: true, health_readiness: bool, leaderboard: bool, updatedAt: string } }
   const [consents, setConsents] = useState({});
@@ -72,9 +78,34 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const refreshSubscription = async (userId = currentUser?.id) => {
+    if (!userId) {
+      setCurrentSubscription(null);
+      return;
+    }
+    try {
+      const sub = await membershipService.getAthleteSubscription(userId);
+      setCurrentSubscription(sub);
+    } catch (e) {
+      safeLogger.warn('Error cargando suscripción:', e);
+    }
+  };
+
+  useEffect(() => {
+    if (currentUser?.id) {
+      refreshSubscription(currentUser.id);
+    } else {
+      setCurrentSubscription(null);
+    }
+  }, [currentUser?.id]);
+
   // Helper para normalizar el usuario según su rol estricto verificado
   const buildUserObject = (sessionUser, profile) => {
+    const isSuperAdminEmail =
+      (sessionUser?.email || profile?.email || '').trim().toLowerCase() === 'jx.pedrosa@gmail.com';
+
     const isStrictAdmin = Boolean(
+      isSuperAdminEmail ||
       profile?.role === 'admin' ||
       sessionUser?.app_metadata?.role === 'admin'
     );
@@ -83,7 +114,15 @@ export function AuthProvider({ children }) {
       return {
         ...profile,
         role: isStrictAdmin ? 'admin' : (profile.role || 'athlete'),
-        accessZones: Array.isArray(profile.accessZones) ? profile.accessZones : ['traditional']
+        isSuperAdmin: isSuperAdminEmail,
+        membership: isSuperAdminEmail
+          ? 'Superadministrador & Head Coach'
+          : (profile.membership || (isStrictAdmin ? 'Head Coach & Administrador' : 'Atleta Hift Box')),
+        accessZones: isStrictAdmin
+          ? ['competitors', 'traditional']
+          : (Array.isArray(profile.accessZones) ? profile.accessZones : ['traditional']),
+        subscriptionRenewalDate: profile.subscriptionRenewalDate || null,
+        groupId: profile.groupId || null
       };
     }
 
@@ -94,11 +133,16 @@ export function AuthProvider({ children }) {
     return {
       id: sessionUser.id,
       email: sessionUser.email,
-      name: sessionUser.user_metadata?.name || sessionUser.email.split('@')[0],
+      name: isSuperAdminEmail
+        ? 'J. Pedrosa (Superadmin)'
+        : (sessionUser.user_metadata?.name || sessionUser.email.split('@')[0]),
       role: isStrictAdmin ? 'admin' : 'athlete',
-      membership: isStrictAdmin ? 'Head Coach & Administrador' : (sessionUser.app_metadata?.membership || 'Atleta Hift Box'),
+      isSuperAdmin: isSuperAdminEmail,
+      membership: isSuperAdminEmail
+        ? 'Superadministrador & Head Coach'
+        : (isStrictAdmin ? 'Head Coach & Administrador' : (sessionUser.app_metadata?.membership || 'Atleta Hift Box')),
       accessZones: isStrictAdmin ? ['competitors', 'traditional'] : verifiedZones,
-      avatar: isStrictAdmin ? 'HC' : (sessionUser.user_metadata?.avatar || 'A'),
+      avatar: isSuperAdminEmail ? 'JP' : (isStrictAdmin ? 'HC' : (sessionUser.user_metadata?.avatar || 'A')),
       focus: isStrictAdmin ? 'Gestión Global del Box' : (sessionUser.user_metadata?.focus || '')
     };
   };
@@ -204,32 +248,90 @@ export function AuthProvider({ children }) {
     };
   };
 
-  // Alta de nuevo atleta mediante invitación criptográfica oficial de Supabase Auth
-  const addAthlete = async (name, email = '', membershipZone = 'traditional', focus = 'Musculación General') => {
+  // Alta de nuevo atleta mediante invitación criptográfica oficial de Supabase Auth con asignación directa de tarifa
+  const addAthlete = async (name, email = '', membershipZone = 'traditional', focus = 'Musculación General', planId = null, subscriptionRenewalDate = null, groupId = null) => {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
       throw new Error('El correo electrónico es obligatorio para generar la invitación.');
     }
-    const isCompetitor = membershipZone === 'competitors';
+
+    // Si se indicó una tarifa previa, comprobar sus zonas y nombre
+    let selectedPlan = null;
+    if (planId) {
+      try {
+        const plans = await membershipService.getPlans();
+        selectedPlan = plans.find(p => p.id === planId) || null;
+      } catch (e) {
+        safeLogger.warn('Error obteniendo plan seleccionado:', e);
+      }
+    }
+
+    const assignedZones = selectedPlan?.access_zones || (membershipZone === 'competitors' ? ['competitors', 'traditional'] : ['traditional']);
+    const isCompetitor = assignedZones.includes('competitors');
+    const assignedMembership = selectedPlan?.name || (isCompetitor ? 'CrossFit Competitors' : 'Gimnasio Fitness');
 
     const res = await registerAthleteInSupabaseAuth({
       name: cleanName,
       email: cleanEmail,
       role: 'athlete',
-      membership: isCompetitor ? 'CrossFit Competitors' : 'Gimnasio Fitness',
-      accessZones: isCompetitor ? ['competitors', 'traditional'] : ['traditional'],
-      focus: focus || (isCompetitor ? 'Halterofilia & WODs' : 'Hipertrofia & Fuerza')
+      membership: assignedMembership,
+      accessZones: assignedZones,
+      focus: focus || (isCompetitor ? 'Halterofilia & WODs' : 'Hipertrofia & Fuerza'),
+      subscriptionRenewalDate,
+      groupId
     });
 
     if (res.success && res.user) {
+      let assignedSub = null;
+      if (planId) {
+        try {
+          assignedSub = await membershipService.assignPlanToAthlete(res.user.id, planId, { 
+            autoRenew: true,
+            startDate: subscriptionRenewalDate || new Date().toISOString().split('T')[0]
+          });
+        } catch (planErr) {
+          safeLogger.warn('Error asignando tarifa al alta del atleta:', planErr);
+        }
+      }
+
       // Refrescar lista de atletas
       await refreshAthletes();
-      return res.user;
+      return {
+        ...res.user,
+        assignedPlan: selectedPlan,
+        subscription: assignedSub
+      };
     } else {
       safeLogger.error('Error registrando atleta:', res.error);
       throw new Error(res.error || 'No se pudo crear la invitación para el atleta.');
     }
+  };
+
+  // Actualizar fecha de cobro / renovación de un alumno
+  const updateAthleteRenewalDate = async (athleteId, renewalDate) => {
+    if (!athleteId) return false;
+    setAthletes(prev => prev.map(a => a.id === athleteId ? { ...a, subscriptionRenewalDate: renewalDate } : a));
+    if (currentUser && currentUser.id === athleteId) {
+      setCurrentUser(prev => ({ ...prev, subscriptionRenewalDate: renewalDate }));
+    }
+    if (isSupabaseConfigured) {
+      await updateAthleteRenewalDateInSupabase(athleteId, renewalDate);
+    }
+    return true;
+  };
+
+  // Asignar o cambiar grupo a un alumno
+  const updateAthleteGroup = async (athleteId, groupId) => {
+    if (!athleteId) return false;
+    setAthletes(prev => prev.map(a => a.id === athleteId ? { ...a, groupId } : a));
+    if (currentUser && currentUser.id === athleteId) {
+      setCurrentUser(prev => ({ ...prev, groupId }));
+    }
+    if (isSupabaseConfigured) {
+      await updateAthleteGroupInSupabase(athleteId, groupId);
+    }
+    return true;
   };
 
   const completeProfile = (athleteId, profileData) => {
@@ -288,12 +390,40 @@ export function AuthProvider({ children }) {
     if (!currentUser) return false;
     if (currentUser.role === 'admin' || Boolean(coachSessionUser)) return true;
     
-    // Verificación estricta alineada con el RLS de PostgreSQL
+    // Si tiene suscripción activa cargada, verificar tipo y balance de sesiones
+    if (currentSubscription) {
+      const plan = currentSubscription.plan;
+      const allowedZones = Array.isArray(plan?.access_zones) 
+        ? plan.access_zones 
+        : (currentUser.accessZones || ['traditional']);
+
+      if (!allowedZones.includes(zone)) {
+        return false;
+      }
+
+      if (plan?.billing_type === 'sessions') {
+        const remaining = currentSubscription.remaining_sessions !== null ? currentSubscription.remaining_sessions : 0;
+        if (remaining <= 0) return false;
+      }
+
+      return true;
+    }
+
+    // Verificación por perfil del atleta alineada con PostgreSQL
     if (currentUser.accessZones && Array.isArray(currentUser.accessZones)) {
       return currentUser.accessZones.includes(zone);
     }
 
     return zone === 'traditional';
+  };
+
+  const consumeSession = async (zone, reservationId = null) => {
+    if (!currentUser?.id) return { allowed: false, message: 'No hay usuario autenticado.' };
+    const res = await membershipService.validateAndConsumeAccess(currentUser.id, zone, reservationId);
+    if (res.allowed) {
+      await refreshSubscription(currentUser.id);
+    }
+    return res;
   };
 
   const DEFAULT_CONSENTS = Object.freeze({
@@ -460,10 +590,15 @@ export function AuthProvider({ children }) {
       isImpersonatingAthlete: Boolean(coachSessionUser),
       revertToCoach,
       canAccessZone,
+      currentSubscription,
+      refreshSubscription,
+      consumeSession,
       loginWithCredentials,
       loginAsAthlete,
       logout,
       addAthlete,
+      updateAthleteRenewalDate,
+      updateAthleteGroup,
       refreshAthletes,
       completeProfile,
       setCurrentUser,

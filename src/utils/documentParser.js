@@ -1,6 +1,6 @@
 import mammoth from 'mammoth';
 import { extractTextFromPdf } from './pdfParser.js';
-import { generateSecureId } from './validators.js';
+import { generateSecureId, sanitizeText } from './validators.js';
 
 /**
  * Extrae texto de un archivo .docx usando Mammoth
@@ -80,9 +80,485 @@ export function formatSecondsToTimer(sec = 0) {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const MAX_PARSER_LINES = 2000;
+const MAX_LINE_LENGTH = 1000;
+
+function ensureSafeHexColor(hex, fallback = '#13233A') {
+  return typeof hex === 'string' && HEX_COLOR_RE.test(hex) ? hex : fallback;
+}
+
+function buildIronTimerLabel(gt) {
+  const t = gt?.type || 'none';
+  if (t === 'none') return 'Sin cronómetro';
+  if (t === 'fortime') return `FOR TIME • Cap ${gt.minutes || 15} min`;
+  if (t === 'amrap') return `AMRAP • ${gt.minutes || 12} min`;
+  if (t === 'emom') return `EMOM • ${gt.minutes || 12} min (cada ${gt.emomIntervalMinutes || 1}')`;
+  if (t === 'tabata') {
+    return `TABATA • ${gt.rounds || 8}×(${gt.tabataWorkSeconds || 20}s/${gt.tabataRestSeconds || 10}s)`;
+  }
+  if (t === 'interval') {
+    const sec = gt.seconds || 90;
+    const r = gt.rounds || 4;
+    return `Cada ${formatSecondsToTimer(sec)} × ${r} rondas`;
+  }
+  return `Descanso entre series (${gt?.seconds || 90}s)`;
+}
+
+function inferIronBlockTimer(blockName = '', steps = []) {
+  const titleNorm = blockName.toLowerCase();
+  const fullText = `${blockName}\n${steps.map(s => s.name || '').join('\n')}`.slice(0, 4000);
+  const lower = fullText.toLowerCase();
+
+  if (
+    titleNorm.includes('máquina') ||
+    titleNorm.includes('maquina') ||
+    titleNorm.includes('ocupada') ||
+    titleNorm.includes('nota')
+  ) {
+    return { type: 'none', seconds: 60, minutes: 10, rounds: 1, label: 'Sin cronómetro' };
+  }
+
+  // 1. "Cada 1:30 x 8" / "Every 2:00 x 6"
+  const everyMinSec = lower.match(/(?:cada|every)\s+(\d{1,2}):(\d{2})\s*(?:x|×|por)?\s*(\d{1,2})?/);
+  if (everyMinSec) {
+    const secs = Math.min(3600, parseInt(everyMinSec[1], 10) * 60 + parseInt(everyMinSec[2], 10));
+    const rounds = everyMinSec[3] ? Math.min(30, parseInt(everyMinSec[3], 10)) : 6;
+    const timer = {
+      type: 'interval',
+      seconds: Math.max(5, secs),
+      intervalSeconds: Math.max(5, secs),
+      rounds,
+      minutes: Math.max(1, Math.round((secs * rounds) / 60))
+    };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 2. "4 rondas de 60 s"
+  const roundsOfSec = lower.match(/(\d{1,2})\s+rondas?\s+de\s+(\d{1,3})\s*(?:s\b|seg)/);
+  if (roundsOfSec) {
+    const rounds = Math.min(30, parseInt(roundsOfSec[1], 10));
+    const secs = Math.max(5, Math.min(3600, parseInt(roundsOfSec[2], 10)));
+    const timer = {
+      type: 'interval',
+      seconds: secs,
+      intervalSeconds: secs,
+      rounds,
+      minutes: Math.max(1, Math.round((secs * rounds) / 60))
+    };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 3. Tabata
+  if (lower.includes('tabata')) {
+    const timer = {
+      type: 'tabata',
+      rounds: 8,
+      tabataWorkSeconds: 20,
+      tabataRestSeconds: 10,
+      seconds: 20,
+      minutes: 4
+    };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 4. EMOM / E2MOM
+  const emomMatch = lower.match(/\be(\d)?mom\s*(\d{1,2})?/);
+  if (emomMatch) {
+    const intervalMin = emomMatch[1] ? parseInt(emomMatch[1], 10) : 1;
+    const mins = emomMatch[2] ? parseInt(emomMatch[2], 10) : 12;
+    const timer = {
+      type: 'emom',
+      minutes: mins,
+      emomIntervalMinutes: intervalMin,
+      seconds: intervalMin * 60,
+      rounds: Math.max(1, Math.floor(mins / intervalMin))
+    };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 5. "Descanso: 90 s"
+  const restSec = lower.match(/descanso[:\s]+(\d{1,3})\s*(?:s\b|seg)/);
+  if (restSec) {
+    const secs = Math.max(5, Math.min(600, parseInt(restSec[1], 10)));
+    const timer = { type: 'rest', seconds: secs, minutes: 12, rounds: 1 };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 6. "repetir a ritmo controlado | 8 min" o "AMRAP 8 min"
+  const amrapMatch = lower.match(/(?:amrap|ritmo controlado\s*\|?)\s*(\d{1,2})\s*min/);
+  if (amrapMatch) {
+    const mins = Math.max(1, Math.min(120, parseInt(amrapMatch[1], 10)));
+    const timer = { type: 'amrap', minutes: mins, seconds: mins * 60, rounds: 1 };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 7. Preparación por ventanas "0-2 min ... 6-8 min"
+  const windows = [...lower.matchAll(/\b\d{1,2}\s*-\s*(\d{1,2})\s*min\b/g)];
+  if (windows.length >= 2) {
+    const maxMin = Math.min(60, Math.max(...windows.map(m => parseInt(m[1], 10))));
+    const timer = { type: 'fortime', minutes: maxMin || 8, seconds: (maxMin || 8) * 60, rounds: 1 };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  // 8. Genérico "12 min"
+  const genericMin = lower.match(/\b(\d{1,2})\s*min\b/);
+  if (genericMin) {
+    const mins = Math.max(1, Math.min(120, parseInt(genericMin[1], 10)));
+    const timer = { type: 'fortime', minutes: mins, seconds: mins * 60, rounds: 1 };
+    timer.label = buildIronTimerLabel(timer);
+    return timer;
+  }
+
+  const fallback = { type: 'rest', seconds: 60, minutes: 10, rounds: 1 };
+  fallback.label = buildIronTimerLabel(fallback);
+  return fallback;
+}
+
+function matchIronBlockHeader(line = '') {
+  const upper = line.trim().toUpperCase();
+  if (/^PREPARACI[OÓ]N(?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#376492' };
+  }
+  if (/^BLOQUE\s+A(?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#13233A' };
+  }
+  if (/^BLOQUE\s+B(?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#1C7C8C' };
+  }
+  if (/^BLOQUE\s+C(?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#AE6B1E' };
+  }
+  if (/^BLOQUE\s+D(?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#6E4B9E' };
+  }
+  if (/^BLOQUE\s+E(?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#B91C1C' };
+  }
+  if (/^BLOQUE\s+[F-Z0-9](?:\b|\s|[·•:-])/.test(upper)) {
+    return { color: '#376492' };
+  }
+  if (/^¿?M[AÁ]QUINA\s+OCUPADA\??$/.test(upper)) {
+    return { color: '#1D7A4E' };
+  }
+  return null;
+}
+
+function isIronCalloutTitle(line = '') {
+  const low = line.trim().toLowerCase();
+  return (
+    low.startsWith('¿cómo elegir el peso') ||
+    low.startsWith('como elegir el peso') ||
+    low.startsWith('cómo leer esta ficha') ||
+    low.startsWith('como leer esta ficha') ||
+    (low.startsWith('¿cómo ') && low.endsWith('?') && low.length <= 80)
+  );
+}
+
+function isIronFooterLine(line = '') {
+  const upper = line.trim().toUpperCase();
+  return upper.includes('IRON PROGRAM') && (upper.includes('ENTRENA') || upper.includes('DESCANSA'));
+}
+
+function isIronBrandLine(line = '') {
+  const upper = line.trim().toUpperCase();
+  return upper.includes('HIFT IRON BOX') && upper.includes('IRON PROGRAM');
+}
+
+function isIronSessionMetaLine(line = '') {
+  const upper = line.trim().toUpperCase();
+  return /^SEMANA\s+\d+/.test(upper) && (upper.includes('SESI') || upper.includes('PARTE'));
+}
+
+/**
+ * Detecta si un texto extraído de PDF/Word/portapapeles corresponde al formato oficial
+ * de Ficha Iron Program (cabecera HIFT IRON BOX / PREPARACIÓN / BLOQUE A-D / ¿MÁQUINA OCUPADA?)
+ */
+export function isIronProgramFichaText(rawText = '') {
+  if (!rawText || typeof rawText !== 'string') return false;
+  const lines = rawText
+    .split(/\r?\n/)
+    .slice(0, MAX_PARSER_LINES)
+    .map(l => l.trim().slice(0, MAX_LINE_LENGTH))
+    .filter(Boolean);
+
+  let blockHeaderHits = 0;
+  let hasIronSignature = false;
+
+  for (const line of lines) {
+    if (isIronBrandLine(line) || isIronFooterLine(line) || isIronSessionMetaLine(line)) {
+      hasIronSignature = true;
+    }
+    if (matchIronBlockHeader(line)) {
+      blockHeaderHits++;
+    }
+  }
+
+  return blockHeaderHits >= 2 || (hasIronSignature && blockHeaderHits >= 1);
+}
+
+/**
+ * Parser dedicado de máxima precisión (100% Unicode sin OCR) para Fichas PDF de Iron Program.
+ * Reconstruye exactamente título, semana/sesión, bloques con sus colores oficiales,
+ * pasos numerados (1, 2, 3, 4...), cajas informativas menta y cronómetros sugeridos por bloque.
+ */
+export function parseIronProgramFichaText(rawText, defaultDayId = 'mon') {
+  const lines = rawText
+    .split(/\r?\n/)
+    .slice(0, MAX_PARSER_LINES)
+    .map(l => l.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE_LENGTH))
+    .filter(Boolean);
+
+  let brandHeader = 'HIFT IRON BOX / IRON PROGRAM';
+  let title = '';
+  let sessionMeta = '';
+  let footerNote = 'IRON PROGRAM · LEE → ENTRENA → DESCANSA';
+
+  const sections = [];
+  let currentSection = null;
+  let activeCallout = null;
+  let expectingBlockSubtitle = false;
+  let expectingStandaloneStepText = false;
+  let inPageHeader = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    // 1. Cabecera superior repetida en cada página del PDF
+    if (isIronBrandLine(line)) {
+      brandHeader = sanitizeText(line, 120);
+      inPageHeader = true;
+      activeCallout = null;
+      expectingBlockSubtitle = false;
+      continue;
+    }
+
+    if (isIronSessionMetaLine(line)) {
+      const cleanedMeta = line.replace(/\s*[·•-]\s*PARTE\s*\d+\s*\/\s*\d+/i, '').trim();
+      if (!sessionMeta && cleanedMeta) {
+        sessionMeta = sanitizeText(cleanedMeta, 120);
+      }
+      inPageHeader = false;
+      activeCallout = null;
+      expectingBlockSubtitle = false;
+      continue;
+    }
+
+    if (inPageHeader && !matchIronBlockHeader(line) && !isIronFooterLine(line)) {
+      if (!title) {
+        title = sanitizeText(line, 120);
+      }
+      continue;
+    }
+
+    // 2. Pie de página repetido en cada página del PDF
+    if (isIronFooterLine(line)) {
+      footerNote = sanitizeText(line, 120);
+      activeCallout = null;
+      expectingBlockSubtitle = false;
+      expectingStandaloneStepText = false;
+      inPageHeader = false;
+      continue;
+    }
+
+    // Ignorar título repetido en páginas 2/3 si aparece fuera de inPageHeader
+    if (title && line.toUpperCase() === title.toUpperCase()) {
+      continue;
+    }
+
+    // 3. Cabecera de Bloque (PREPARACIÓN, BLOQUE A/B/C/D, ¿MÁQUINA OCUPADA?)
+    const blockMatch = matchIronBlockHeader(line);
+    if (blockMatch) {
+      activeCallout = null;
+      expectingStandaloneStepText = false;
+      const newSec = {
+        name: sanitizeText(line, 160),
+        subtitle: '',
+        headerColor: ensureSafeHexColor(blockMatch.color, '#13233A'),
+        duration: '15 min',
+        blockType: 'iron_card',
+        callout: null,
+        exercises: []
+      };
+      sections.push(newSec);
+      currentSection = newSec;
+      expectingBlockSubtitle = true;
+      continue;
+    }
+
+    // 4. Caja informativa color menta (¿Cómo elegir el peso? / Cómo leer esta ficha)
+    if (isIronCalloutTitle(line)) {
+      expectingBlockSubtitle = false;
+      expectingStandaloneStepText = false;
+      activeCallout = {
+        title: sanitizeText(line, 160),
+        text: ''
+      };
+      if (currentSection && !currentSection.callout) {
+        currentSection.callout = activeCallout;
+      }
+      continue;
+    }
+
+    if (activeCallout) {
+      activeCallout.text = sanitizeText(
+        activeCallout.text ? `${activeCallout.text} ${line}` : line,
+        600
+      );
+      continue;
+    }
+
+    // Si todavía no había bloque activo, crear uno por defecto
+    if (!currentSection) {
+      currentSection = {
+        name: 'BLOQUE 1',
+        subtitle: '',
+        headerColor: '#13233A',
+        duration: '15 min',
+        blockType: 'iron_card',
+        callout: null,
+        exercises: []
+      };
+      sections.push(currentSection);
+    }
+
+    const expectedNextStep = currentSection.exercises.length + 1;
+
+    // 5. Número de paso aislado en su propia línea (ej: "1" seguido del texto en la línea siguiente)
+    if (line === String(expectedNextStep) && currentSection.exercises.length < 30) {
+      expectingBlockSubtitle = false;
+      currentSection.exercises.push({ name: '', sets: '', reps: '', notes: '' });
+      expectingStandaloneStepText = true;
+      continue;
+    }
+
+    // 6. Línea que empieza con el número exacto del siguiente paso ("1 0-2 min: ...", "2 Descanso: ...")
+    const stepPrefixMatch = line.match(/^(\d{1,2})\s+(.+)$/);
+    if (stepPrefixMatch) {
+      const num = parseInt(stepPrefixMatch[1], 10);
+      const restOfLine = stepPrefixMatch[2].trim();
+      const looksLikeContinuationUnit = /^(?:repeticiones|reps|mancuernas|mancuerna|s\b|seg|segundos|vueltas|rondas|min\b)/i.test(restOfLine);
+
+      if (
+        num === expectedNextStep &&
+        currentSection.exercises.length < 30 &&
+        (!looksLikeContinuationUnit || expectingBlockSubtitle || currentSection.exercises.length === 0)
+      ) {
+        expectingBlockSubtitle = false;
+        expectingStandaloneStepText = false;
+        currentSection.exercises.push({
+          name: sanitizeText(restOfLine, 600),
+          sets: '',
+          reps: '',
+          notes: ''
+        });
+        continue;
+      }
+    }
+
+    // 7. Subtítulo del bloque (primera línea justo debajo del banner de color)
+    if (expectingBlockSubtitle) {
+      currentSection.subtitle = sanitizeText(line, 200);
+      expectingBlockSubtitle = false;
+      continue;
+    }
+
+    // 8. Continuación del paso actual (o apertura del paso 1 si no trajo prefijo numérico)
+    if (expectingStandaloneStepText && currentSection.exercises.length > 0) {
+      const lastEx = currentSection.exercises[currentSection.exercises.length - 1];
+      lastEx.name = sanitizeText(line, 600);
+      expectingStandaloneStepText = false;
+      continue;
+    }
+
+    if (currentSection.exercises.length === 0) {
+      currentSection.exercises.push({
+        name: sanitizeText(line, 600),
+        sets: '',
+        reps: '',
+        notes: ''
+      });
+    } else {
+      const lastEx = currentSection.exercises[currentSection.exercises.length - 1];
+      lastEx.name = sanitizeText(
+        lastEx.name ? `${lastEx.name} ${line}` : line,
+        600
+      );
+    }
+  }
+
+  const finalTitle = sanitizeText(title || 'ENTRENAMIENTO IRON PROGRAM', 120);
+  const lowTitle = finalTitle.toLowerCase();
+  let detectedMuscleGroup = 'full_body';
+  if (lowTitle.includes('pierna') || lowTitle.includes('glúteo') || lowTitle.includes('gluteo') || lowTitle.includes('lower')) {
+    detectedMuscleGroup = 'legs_glutes';
+  } else if (lowTitle.includes('pecho') || lowTitle.includes('tríceps') || lowTitle.includes('push') || lowTitle.includes('empuje')) {
+    detectedMuscleGroup = 'chest_triceps';
+  } else if (lowTitle.includes('espalda') || lowTitle.includes('hombro') || lowTitle.includes('pull') || lowTitle.includes('tirón')) {
+    detectedMuscleGroup = 'back_shoulders';
+  } else if (lowTitle.includes('core') && !lowTitle.includes('full body')) {
+    detectedMuscleGroup = 'core_mobility';
+  }
+
+  const cleanSections = sections
+    .slice(0, 20)
+    .map(sec => {
+      const validExercises = (sec.exercises || [])
+        .filter(ex => (ex.name || '').trim().length > 0)
+        .slice(0, 30);
+      const inferredTimer = inferIronBlockTimer(sec.name, validExercises);
+      return {
+        ...sec,
+        headerColor: ensureSafeHexColor(sec.headerColor, '#13233A'),
+        exercises: validExercises,
+        groupTimer: inferredTimer,
+        rounds: inferredTimer.rounds && inferredTimer.rounds > 1 ? inferredTimer.rounds : undefined
+      };
+    })
+    .filter(sec => sec.exercises.length > 0 || sec.callout);
+
+  if (cleanSections.length === 0) {
+    throw new Error('No se pudieron extraer bloques de ejercicios de la ficha PDF.');
+  }
+
+  return {
+    id: generateSecureId('wod'),
+    zone: 'traditional',
+    dayId: defaultDayId,
+    muscleGroup: detectedMuscleGroup,
+    title: finalTitle,
+    subtitle: sessionMeta,
+    category: 'gym',
+    type: 'IRON PROGRAM FICHA',
+    duration: '50 MIN',
+    level: 'Personalizado',
+    description: sanitizeText(
+      sessionMeta ? `${sessionMeta} · Importado desde PDF oficial Iron Program.` : 'Importado desde PDF oficial Iron Program.',
+      500
+    ),
+    viewMode: 'structured',
+    classicContent: '',
+    timerSettings: {
+      enabled: false,
+      layout: 'iron_card',
+      brandHeader,
+      sessionMeta,
+      footerNote
+    },
+    sections: cleanSections
+  };
+}
+
 /**
  * Parser inteligente de rutinas y entrenamientos para HIFT Iron Box
- * Soporta formato oficial HIFT: Every X'X" x R - T', E2MOM, Every S", Warm-up, WODs y Gimnasio tradicional.
+ * Soporta Ficha Iron Program PDF (100% fidelidad), formato oficial HIFT Every/E2MOM/Warm-up y WODs.
  * @param {string} rawText 
  * @param {string} defaultDayId 
  * @returns {object} Rutina estructurada lista para publicar en la app
@@ -90,6 +566,11 @@ export function formatSecondsToTimer(sec = 0) {
 export function parseWorkoutText(rawText, defaultDayId = 'mon') {
   if (!rawText || !rawText.trim()) {
     throw new Error('El documento está vacío o no contiene texto legible.');
+  }
+
+  // Prioridad 1: Detectar automáticamente formato Ficha Iron Program (PDF oficial sin errores de OCR)
+  if (isIronProgramFichaText(rawText)) {
+    return parseIronProgramFichaText(rawText, defaultDayId);
   }
 
   const rawLines = rawText

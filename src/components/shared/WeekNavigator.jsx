@@ -101,7 +101,7 @@ export default function WeekNavigator({
             <span style={{
               fontSize: '13px',
               fontWeight: '800',
-              color: '#ffffff',
+              color: 'var(--text-primary)',
               letterSpacing: '0.02em'
             }}>
               {formatWeekRange(selectedWeek)}

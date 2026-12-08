@@ -222,22 +222,23 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
 
           {todaysWorkout ? (
             <div style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-xl)',
-              padding: '16px',
+              background: '#ffffff',
+              border: '1.5px solid var(--border-subtle)',
+              borderRadius: '20px',
+              padding: '18px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '12px',
-              boxShadow: 'var(--shadow-md)'
+              gap: '14px',
+              boxShadow: 'var(--shadow-sm)'
             }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
                   <span style={{
-                    fontSize: '10px',
+                    fontSize: '10.5px',
                     fontWeight: '800',
-                    color: 'var(--brand-pink)',
-                    background: 'rgba(255, 45, 120, 0.15)',
+                    color: 'var(--brand-purple)',
+                    background: 'var(--brand-purple-tint)',
+                    border: '1px solid var(--brand-purple-border)',
                     padding: '2px 8px',
                     borderRadius: 'var(--radius-full)',
                     textTransform: 'uppercase'
@@ -254,8 +255,8 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                     <span style={{
                       fontSize: '10px',
                       fontWeight: '800',
-                      color: '#fb923c',
-                      background: 'rgba(249, 115, 22, 0.18)',
+                      color: '#c2410c',
+                      background: 'rgba(249, 115, 22, 0.12)',
                       padding: '2px 8px',
                       borderRadius: 'var(--radius-full)'
                     }}>
@@ -264,7 +265,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                   )}
                 </div>
 
-                <h2 style={{ fontSize: '18px', fontWeight: '900', color: '#ffffff', lineHeight: 1.3, margin: 0 }}>
+                <h2 style={{ fontSize: '18px', fontWeight: '900', color: 'var(--text-primary)', lineHeight: 1.3, margin: 0 }}>
                   {todaysWorkout.title}
                 </h2>
                 <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '4px' }}>
@@ -285,7 +286,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                     role="button"
                     tabIndex={0}
                     style={{
-                      background: 'var(--bg-surface)',
+                      background: 'var(--bg-secondary)',
                       border: '1px solid var(--border-subtle)',
                       borderRadius: 'var(--radius-md)',
                       padding: '10px 12px',
@@ -302,7 +303,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                         width: '20px',
                         height: '20px',
                         borderRadius: '50%',
-                        background: 'var(--brand-pink)',
+                        background: 'var(--brand-purple)',
                         color: '#ffffff',
                         fontSize: '11px',
                         fontWeight: '900',
@@ -312,7 +313,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                       }}>
                         {idx + 1}
                       </span>
-                      <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#ffffff' }}>
+                      <span style={{ fontSize: '12.5px', fontWeight: '700', color: 'var(--text-primary)' }}>
                         {sec.name}
                       </span>
                     </div>
@@ -321,7 +322,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                         {sec.exercises.length} ejercicios
                       </span>
-                      <ChevronRight size={14} color="var(--brand-pink)" />
+                      <ChevronRight size={14} color="var(--brand-purple)" />
                     </div>
                   </div>
                 ))}
@@ -349,9 +350,9 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                     fontSize: '12.5px',
                     fontWeight: '800',
                     borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-surface)',
+                    background: 'var(--bg-secondary)',
                     border: '1px solid var(--border-subtle)',
-                    color: '#ffffff',
+                    color: 'var(--text-primary)',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
@@ -359,7 +360,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                     gap: '6px'
                   }}
                 >
-                  <Award size={14} color="var(--brand-pink)" />
+                  <Award size={14} color="var(--brand-purple)" />
                   <span>Registrar Marca</span>
                 </button>
               </div>
@@ -418,9 +419,9 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                 style={{
                   padding: '6px 10px',
                   borderRadius: 'var(--radius-xs)',
-                  background: 'var(--bg-surface)',
+                  background: '#ffffff',
                   border: '1px solid var(--border-subtle)',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   fontSize: '12px',
                   fontWeight: '700',
                   outline: 'none',

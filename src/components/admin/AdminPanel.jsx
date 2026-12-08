@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   ShieldCheck, 
   UploadCloud, 
@@ -17,7 +17,9 @@ import {
   Database,
   Moon,
   Activity,
-  Zap
+  Zap,
+  Tag,
+  Layers
 } from 'lucide-react';
 import { useWorkouts } from '../../context/WorkoutContext';
 import { useAuth } from '../../context/AuthContext';
@@ -26,6 +28,11 @@ import WordImporter from './WordImporter';
 import InviteAthleteModal from './InviteAthleteModal';
 import CreateRoutineModal from './CreateRoutineModal';
 import SupabaseSyncModal from './SupabaseSyncModal';
+import PlanManagementModule from './PlanManagementModule';
+import AssignPlanModal from './AssignPlanModal';
+import AthleteProfileModal from './AthleteProfileModal';
+import GroupManagementModule from './GroupManagementModule';
+import { groupService } from '../../services/groupService';
 import { RECOVERY_STATES, calculateThreeDayMovingAverage } from '../../utils/recoveryScore';
 import { formatLocalDate } from '../../utils/weekManager';
 
@@ -47,8 +54,17 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [isCreateRoutineModalOpen, setIsCreateRoutineModalOpen] = useState(false);
   const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
+  const [isAssignTariffModalOpen, setIsAssignTariffModalOpen] = useState(false);
+  const [selectedAthleteForTariff, setSelectedAthleteForTariff] = useState(null);
+  const [selectedAthleteForProfile, setSelectedAthleteForProfile] = useState(null);
+  const [groupsList, setGroupsList] = useState([]);
   const [copiedId, setCopiedId] = useState(null);
   const [readinessFilter, setReadinessFilter] = useState('all'); // 'all' | 'attention' | 'pain'
+
+  // Cargar grupos para visualización rápida de etiquetas en el listado de atletas
+  useEffect(() => {
+    groupService.getGroups().then(data => setGroupsList(data || []));
+  }, [currentSection]);
 
   const totalAthletes = athletes.length;
 
@@ -154,7 +170,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
               <span style={{ fontSize: '10px', fontWeight: '800', color: 'var(--brand-pink)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 PANEL DEL HEAD COACH
               </span>
-              <h2 style={{ fontSize: '16px', fontWeight: '900', color: '#ffffff', margin: 0 }}>
+              <h2 style={{ fontSize: '16px', fontWeight: '900', color: 'var(--text-primary)', margin: 0 }}>
                 Menú de Gestión del Box
               </h2>
             </div>
@@ -213,7 +229,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <span style={{ fontSize: '12px', fontWeight: '900', color: '#ef4444', display: 'block' }}>
                   ⚠️ {athletesRequiringAttention.length} Atleta{athletesRequiringAttention.length > 1 ? 's' : ''} Requiere{athletesRequiringAttention.length > 1 ? 'n' : ''} Ajuste (Naranja / Rojo / Dolor)
                 </span>
-                <span style={{ fontSize: '11px', color: '#ffffff' }}>
+                <span style={{ fontSize: '11px', color: 'var(--text-primary)' }}>
                   {athletesRequiringAttention.map(a => a.name).join(', ')}: Conviene ajustar volumen o adaptar cargas hoy según el Iron Program
                 </span>
               </div>
@@ -274,7 +290,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <Users size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                   Gestión de Alumnos y Altas
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -293,6 +309,120 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 borderRadius: 'var(--radius-full)'
               }}>
                 {totalAthletes} atletas
+              </span>
+              <ChevronRight size={16} color="var(--text-muted)" />
+            </div>
+          </div>
+
+          {/* Card: Gestión de Grupos de Alumnos (Requerimiento 3) */}
+          <div
+            onClick={() => setCurrentSection('groups')}
+            style={{
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-lg)',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.borderColor = 'var(--brand-lilac-light)'}
+            onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--border-subtle)'}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '12px',
+                background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.2) 0%, rgba(168, 85, 247, 0.05) 100%)',
+                border: '1px solid rgba(168, 85, 247, 0.4)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--brand-lilac-light)',
+                flexShrink: 0
+              }}>
+                <Layers size={20} />
+              </div>
+              <div>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
+                  Gestión de Grupos de Alumnos
+                </h3>
+                <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
+                  Crear turnos horarios, niveles o clases personalizadas y asignar atletas
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{
+                fontSize: '10px',
+                fontWeight: '800',
+                color: 'var(--brand-lilac-light)',
+                background: 'rgba(168, 85, 247, 0.15)',
+                padding: '2px 8px',
+                borderRadius: 'var(--radius-full)'
+              }}>
+                {groupsList.length} grupos
+              </span>
+              <ChevronRight size={16} color="var(--text-muted)" />
+            </div>
+          </div>
+
+          {/* Card: Gestión de Tarifas & Membresías */}
+          <div
+            onClick={() => setCurrentSection('memberships')}
+            style={{
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-lg)',
+              padding: '14px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => e.currentTarget.style.borderColor = '#f59e0b'}
+            onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--border-subtle)'}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '12px',
+                background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.2) 0%, rgba(245, 158, 11, 0.05) 100%)',
+                border: '1px solid rgba(245, 158, 11, 0.4)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#f59e0b',
+                flexShrink: 0
+              }}>
+                <Tag size={20} />
+              </div>
+              <div>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
+                  Gestión de Tarifas y Membresías
+                </h3>
+                <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
+                  Crear cuotas mensuales, límites de sesiones y control de accesos a zonas
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{
+                fontSize: '10px',
+                fontWeight: '800',
+                color: '#f59e0b',
+                background: 'rgba(245, 158, 11, 0.15)',
+                padding: '2px 8px',
+                borderRadius: 'var(--radius-full)'
+              }}>
+                Tarifas
               </span>
               <ChevronRight size={16} color="var(--text-muted)" />
             </div>
@@ -332,7 +462,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
               </div>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                  <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                     Radar Iron Program (Recuperación)
                   </h3>
                   <Lock size={12} color="#22c55e" />
@@ -391,7 +521,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <Calendar size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                   Planificador Semanal
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -448,7 +578,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <Plus size={22} />
               </div>
               <div>
-                <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                   Crear Rutina Manual
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -505,7 +635,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <UploadCloud size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                   Importador de Rutinas (PDF &amp; Word)
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -562,7 +692,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <ImageIcon size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                   Marca & Logo del Box
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -609,7 +739,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                 <Database size={20} />
               </div>
               <div>
-                <h3 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                   Base de Datos Cloud (Supabase)
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -649,6 +779,31 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
         <SupabaseSyncModal
           isOpen={isSupabaseModalOpen}
           onClose={() => setIsSupabaseModalOpen(false)}
+        />
+
+        <AssignPlanModal
+          athlete={selectedAthleteForTariff}
+          athletesList={athletes}
+          isOpen={isAssignTariffModalOpen}
+          onClose={() => {
+            setIsAssignTariffModalOpen(false);
+            setSelectedAthleteForTariff(null);
+          }}
+          onSuccess={() => {
+            setIsAssignTariffModalOpen(false);
+            setSelectedAthleteForTariff(null);
+            alert('Tarifa actualizada correctamente.');
+          }}
+        />
+
+        <AthleteProfileModal
+          athlete={selectedAthleteForProfile}
+          isOpen={Boolean(selectedAthleteForProfile)}
+          onClose={() => setSelectedAthleteForProfile(null)}
+          onOpenAssignTariff={(ath) => {
+            setSelectedAthleteForTariff(ath);
+            setIsAssignTariffModalOpen(true);
+          }}
         />
       </div>
     );
@@ -691,6 +846,8 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
 
         <span style={{ fontSize: '11.5px', fontWeight: '700', color: 'var(--text-muted)' }}>
           {currentSection === 'athletes' && 'Gestión de Alumnos'}
+          {currentSection === 'groups' && 'Gestión de Grupos de Alumnos'}
+          {currentSection === 'memberships' && 'Tarifas y Membresías'}
           {currentSection === 'readiness' && 'Radar de Sueño & Bienestar'}
           {currentSection === 'plans' && 'Planificación Semanal'}
           {currentSection === 'importer' && 'Importador Word (.docx)'}
@@ -707,7 +864,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
           {/* Header row with Add Button */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
-              <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+              <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                 Alumnos Registrados ({totalAthletes})
               </h3>
               <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
@@ -737,6 +894,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
             {athletes.map(athlete => {
               const isCompetitor = athlete.membership?.toLowerCase().includes('competitor') || athlete.membership?.toLowerCase().includes('crossfit');
               const isPending = athlete.status === 'invited';
+              const athleteGroup = groupsList.find(g => g.id === athlete.groupId);
 
               return (
                 <div
@@ -751,7 +909,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                     gap: '10px'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <div style={{
                         width: '38px',
@@ -773,7 +931,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
 
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <h4 style={{ fontSize: '13.5px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+                          <h4 style={{ fontSize: '13.5px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
                             {athlete.name}
                           </h4>
                           {isPending && (
@@ -795,16 +953,48 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                       </div>
                     </div>
 
-                    <span style={{
-                      fontSize: '10.5px',
-                      fontWeight: '800',
-                      color: isCompetitor ? 'var(--brand-pink)' : 'var(--brand-lilac-light)',
-                      background: isCompetitor ? 'rgba(255, 45, 120, 0.12)' : 'rgba(168, 85, 247, 0.12)',
-                      padding: '2px 8px',
-                      borderRadius: 'var(--radius-full)'
-                    }}>
-                      {isCompetitor ? 'Competidor' : 'Gimnasio'}
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {/* Distintivo de Grupo (Requerimiento 3) */}
+                      {athleteGroup && (
+                        <span style={{
+                          fontSize: '10px',
+                          fontWeight: '800',
+                          color: athleteGroup.color || 'var(--brand-lilac-light)',
+                          background: `${athleteGroup.color || '#a855f7'}18`,
+                          border: `1px solid ${athleteGroup.color || '#a855f7'}35`,
+                          padding: '2px 8px',
+                          borderRadius: 'var(--radius-full)'
+                        }}>
+                          {athleteGroup.name}
+                        </span>
+                      )}
+
+                      {/* Distintivo de Fecha de Cobro / Renovación (Requerimiento 1) */}
+                      {athlete.subscriptionRenewalDate && (
+                        <span style={{
+                          fontSize: '10px',
+                          fontWeight: '800',
+                          color: '#d97706',
+                          background: 'rgba(245, 158, 11, 0.12)',
+                          border: '1px solid rgba(245, 158, 11, 0.3)',
+                          padding: '2px 8px',
+                          borderRadius: 'var(--radius-full)'
+                        }}>
+                          📅 Cobro: {athlete.subscriptionRenewalDate}
+                        </span>
+                      )}
+
+                      <span style={{
+                        fontSize: '10.5px',
+                        fontWeight: '800',
+                        color: isCompetitor ? 'var(--brand-pink)' : 'var(--brand-lilac-light)',
+                        background: isCompetitor ? 'rgba(255, 45, 120, 0.12)' : 'rgba(168, 85, 247, 0.12)',
+                        padding: '2px 8px',
+                        borderRadius: 'var(--radius-full)'
+                      }}>
+                        {isCompetitor ? 'Competidor' : 'Gimnasio'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Actions */}
@@ -812,51 +1002,111 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '6px',
                     paddingTop: '8px',
                     borderTop: '1px solid var(--border-subtle)',
                     fontSize: '11px'
                   }}>
-                    <button
-                      onClick={() => handleCopyLink(athlete)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        background: 'transparent',
-                        border: 'none',
-                        color: copiedId === athlete.id ? '#22c55e' : 'var(--brand-lilac-light)',
-                        cursor: 'pointer',
-                        fontWeight: '700'
-                      }}
-                    >
-                      {copiedId === athlete.id ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedId === athlete.id ? '¡URL Copiada!' : 'Copiar URL de Acceso'}</span>
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        onClick={() => handleCopyLink(athlete)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          background: 'transparent',
+                          border: 'none',
+                          color: copiedId === athlete.id ? '#22c55e' : 'var(--brand-lilac-light)',
+                          cursor: 'pointer',
+                          fontWeight: '700'
+                        }}
+                      >
+                        {copiedId === athlete.id ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedId === athlete.id ? '¡URL Copiada!' : 'Copiar URL'}</span>
+                      </button>
 
-                    <button
-                      onClick={() => {
-                        if (setManagingAthleteId) setManagingAthleteId(athlete.id);
-                        setCurrentSection('plans');
-                      }}
-                      style={{
-                        background: 'var(--bg-surface)',
-                        border: '1px solid var(--border-subtle)',
-                        borderRadius: 'var(--radius-full)',
-                        padding: '4px 10px',
-                        color: '#ffffff',
-                        cursor: 'pointer',
-                        fontWeight: '700',
-                        fontSize: '10.5px'
-                      }}
-                    >
-                      Asignar Plan Semanal
-                    </button>
+                      {/* Botón Ficha de Alumno (Requerimiento 1 y 3) */}
+                      <button
+                        onClick={() => setSelectedAthleteForProfile(athlete)}
+                        style={{
+                          background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.15) 0%, rgba(255, 45, 120, 0.15) 100%)',
+                          border: '1px solid rgba(168, 85, 247, 0.35)',
+                          borderRadius: 'var(--radius-full)',
+                          padding: '4px 10px',
+                          color: 'var(--brand-purple)',
+                          cursor: 'pointer',
+                          fontWeight: '800',
+                          fontSize: '10.5px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px'
+                        }}
+                      >
+                        <Calendar size={11} />
+                        <span>Ficha / Cobro</span>
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <button
+                        onClick={() => {
+                          if (setManagingAthleteId) setManagingAthleteId(athlete.id);
+                          setCurrentSection('plans');
+                        }}
+                        style={{
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--border-subtle)',
+                          borderRadius: 'var(--radius-full)',
+                          padding: '4px 10px',
+                          color: '#ffffff',
+                          cursor: 'pointer',
+                          fontWeight: '700',
+                          fontSize: '10.5px'
+                        }}
+                      >
+                        Asignar Plan Semanal
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          setSelectedAthleteForTariff(athlete);
+                          setIsAssignTariffModalOpen(true);
+                        }}
+                        style={{
+                          background: 'rgba(245, 158, 11, 0.12)',
+                          border: '1px solid rgba(245, 158, 11, 0.35)',
+                          borderRadius: 'var(--radius-full)',
+                          padding: '4px 10px',
+                          color: '#f59e0b',
+                          cursor: 'pointer',
+                          fontWeight: '700',
+                          fontSize: '10.5px'
+                        }}
+                      >
+                        Tarifa: {athlete.membership || 'Asignar'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
             })}
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 1.05 SECCIÓN: GESTIÓN DE GRUPOS DE ALUMNOS (Requerimiento 3) */}
+      {/* ===================================================================== */}
+      {currentSection === 'groups' && (
+        <GroupManagementModule />
+      )}
+
+      {/* ===================================================================== */}
+      {/* 1.1 SECCIÓN: GESTIÓN DE TARIFAS Y MEMBRESÍAS */}
+      {/* ===================================================================== */}
+      {currentSection === 'memberships' && (
+        <PlanManagementModule />
       )}
 
       {/* ===================================================================== */}
@@ -879,7 +1129,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <Lock size={18} color="#22c55e" style={{ flexShrink: 0 }} />
               <div>
-                <span style={{ fontSize: '12px', fontWeight: '800', color: '#ffffff', display: 'block' }}>
+                <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text-primary)', display: 'block' }}>
                   Área Exclusiva y Confidencial del Head Coach (Iron Program)
                 </span>
                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
@@ -915,7 +1165,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
               <span style={{ fontSize: '10px', fontWeight: '900', color: '#22c55e', textTransform: 'uppercase' }}>
                 🟢 ÓPTIMO
               </span>
-              <div style={{ fontSize: '18px', fontWeight: '900', color: '#ffffff', marginTop: '2px' }}>
+              <div style={{ fontSize: '18px', fontWeight: '900', color: 'var(--text-primary)', marginTop: '2px' }}>
                 {athletesWithReadiness.filter(a => a.stateKey === 'optimal').length}
               </div>
               <span style={{ fontSize: '9px', color: 'var(--text-muted)' }}>8,0 - 10</span>
@@ -932,7 +1182,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
               <span style={{ fontSize: '10px', fontWeight: '900', color: '#eab308', textTransform: 'uppercase' }}>
                 🟡 ADECUADO
               </span>
-              <div style={{ fontSize: '18px', fontWeight: '900', color: '#ffffff', marginTop: '2px' }}>
+              <div style={{ fontSize: '18px', fontWeight: '900', color: 'var(--text-primary)', marginTop: '2px' }}>
                 {athletesWithReadiness.filter(a => a.stateKey === 'adequate').length}
               </div>
               <span style={{ fontSize: '9px', color: 'var(--text-muted)' }}>6,5 - 7,9</span>
@@ -1095,7 +1345,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
 
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <h4 style={{ fontSize: '14px', fontWeight: '900', color: '#ffffff', margin: 0 }}>
+                            <h4 style={{ fontSize: '14px', fontWeight: '900', color: 'var(--text-primary)', margin: 0 }}>
                               {athlete.name}
                             </h4>
                             {isAttention && (
@@ -1125,7 +1375,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                             <span style={{ fontSize: '11px', fontWeight: '900', color: statusColor, textTransform: 'uppercase' }}>
                               {stateData.name}
                             </span>
-                            <span style={{ fontSize: '18px', fontWeight: '900', color: '#ffffff', fontFamily: 'monospace' }}>
+                            <span style={{ fontSize: '18px', fontWeight: '900', color: 'var(--text-primary)', fontFamily: 'monospace' }}>
                               {scoreFormatted} / 10
                             </span>
                           </div>
@@ -1156,7 +1406,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                         gap: '4px'
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                          <span style={{ fontSize: '12px', fontWeight: '800', color: '#ffffff' }}>
+                          <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text-primary)' }}>
                             {log.headline || stateData.headline}
                           </span>
                           <span style={{ fontSize: '10px', color: statusColor, fontWeight: '800' }}>
@@ -1188,7 +1438,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                             <Moon size={11} color="var(--brand-lilac-light)" />
                             <span>Sueño:</span>
                           </div>
-                          <strong style={{ color: '#ffffff', fontSize: '11.5px' }}>
+                          <strong style={{ color: 'var(--text-primary)', fontSize: '11.5px' }}>
                             {log.sleep}/5
                           </strong>
                           <span style={{ fontSize: '9px', color: 'var(--text-secondary)', display: 'block' }}>
@@ -1201,7 +1451,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                             <Activity size={11} color="#38bdf8" />
                             <span>Fatiga musc.:</span>
                           </div>
-                          <strong style={{ color: '#ffffff', fontSize: '11.5px' }}>
+                          <strong style={{ color: 'var(--text-primary)', fontSize: '11.5px' }}>
                             {log.fatigue || log.soreness}/5
                           </strong>
                           <span style={{ fontSize: '9px', color: '#38bdf8', display: 'block' }}>
@@ -1214,7 +1464,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                             <Zap size={11} color="#eab308" />
                             <span>Energía:</span>
                           </div>
-                          <strong style={{ color: '#ffffff', fontSize: '11.5px' }}>
+                          <strong style={{ color: 'var(--text-primary)', fontSize: '11.5px' }}>
                             {log.energy}/5
                           </strong>
                           <span style={{ fontSize: '9px', color: 'var(--text-secondary)', display: 'block' }}>
@@ -1227,7 +1477,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
                             <span>🧠</span>
                             <span>Estrés:</span>
                           </div>
-                          <strong style={{ color: '#ffffff', fontSize: '11.5px' }}>
+                          <strong style={{ color: 'var(--text-primary)', fontSize: '11.5px' }}>
                             {log.stress || 3}/5
                           </strong>
                           <span style={{ fontSize: '9px', color: 'var(--text-secondary)', display: 'block' }}>
@@ -1356,7 +1606,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
           gap: '14px'
         }}>
           <div>
-            <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff', margin: 0 }}>
+            <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
               Personalización del Logotipo del Box
             </h3>
             <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.4, margin: '4px 0 0 0' }}>
@@ -1378,7 +1628,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
             textAlign: 'center'
           }}>
             <ImageIcon size={30} color="var(--brand-lilac-light)" />
-            <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#ffffff' }}>
+            <span style={{ fontSize: '12.5px', fontWeight: '700', color: 'var(--text-primary)' }}>
               Haz clic para seleccionar imagen (PNG, JPG, SVG)
             </span>
             <input type="file" accept="image/*" onChange={handleImageUpload} style={{ display: 'none' }} />
@@ -1418,6 +1668,31 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
       <SupabaseSyncModal
         isOpen={isSupabaseModalOpen}
         onClose={() => setIsSupabaseModalOpen(false)}
+      />
+
+      <AssignPlanModal
+        athlete={selectedAthleteForTariff}
+        athletesList={athletes}
+        isOpen={isAssignTariffModalOpen}
+        onClose={() => {
+          setIsAssignTariffModalOpen(false);
+          setSelectedAthleteForTariff(null);
+        }}
+        onSuccess={() => {
+          setIsAssignTariffModalOpen(false);
+          setSelectedAthleteForTariff(null);
+          alert('Tarifa actualizada correctamente.');
+        }}
+      />
+
+      <AthleteProfileModal
+        athlete={selectedAthleteForProfile}
+        isOpen={Boolean(selectedAthleteForProfile)}
+        onClose={() => setSelectedAthleteForProfile(null)}
+        onOpenAssignTariff={(ath) => {
+          setSelectedAthleteForTariff(ath);
+          setIsAssignTariffModalOpen(true);
+        }}
       />
     </div>
   );

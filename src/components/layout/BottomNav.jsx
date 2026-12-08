@@ -71,10 +71,11 @@ export default function BottomNav({ activeTab, setActiveTab }) {
       left: 0,
       right: 0,
       height: '62px',
-      background: 'rgba(13, 13, 20, 0.96)',
+      background: 'rgba(255, 255, 255, 0.96)',
       backdropFilter: 'blur(16px)',
       WebkitBackdropFilter: 'blur(16px)',
       borderTop: '1px solid var(--border-subtle)',
+      boxShadow: '0 -4px 20px rgba(15, 23, 42, 0.04)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
@@ -99,24 +100,24 @@ export default function BottomNav({ activeTab, setActiveTab }) {
               padding: '7px 14px',
               borderRadius: 'var(--radius-full)',
               background: isActive 
-                ? 'linear-gradient(135deg, rgba(255, 45, 120, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)' 
+                ? 'var(--brand-purple-tint)' 
                 : 'transparent',
-              border: isActive ? '1px solid rgba(255, 45, 120, 0.35)' : '1px solid transparent',
-              color: isActive ? '#ffffff' : 'var(--text-muted)',
+              border: isActive ? '1px solid var(--brand-purple-border)' : '1px solid transparent',
+              color: isActive ? 'var(--brand-purple)' : 'var(--text-muted)',
               transition: 'all var(--transition-fast)',
               cursor: 'pointer'
             }}
           >
             <Icon 
               size={17} 
-              color={isActive ? 'var(--brand-pink)' : 'currentColor'} 
+              color={isActive ? 'var(--brand-purple)' : 'currentColor'} 
               strokeWidth={isActive ? 2.4 : 1.8}
             />
             <span style={{
               fontSize: '11.5px',
               fontWeight: isActive ? '800' : '600',
               letterSpacing: '0.02em',
-              color: isActive ? '#ffffff' : 'var(--text-muted)',
+              color: isActive ? 'var(--brand-purple)' : 'var(--text-muted)',
               whiteSpace: 'nowrap'
             }}>
               {tab.label}

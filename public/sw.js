@@ -1,11 +1,14 @@
 // HIFT Iron Box - Service Worker for Offline Fitness & Box environment
-const CACHE_NAME = 'hift-iron-box-v1';
+const CACHE_NAME = 'hift-iron-box-v2';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
   '/favicon.svg',
   '/logo.svg',
   '/logo.png',
+  '/corporate_logo.png',
+  '/icon-192.png',
+  '/icon-512.png',
   '/manifest.json'
 ];
 

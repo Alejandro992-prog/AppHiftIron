@@ -89,7 +89,7 @@ export default function PerformanceModal({
               <Award size={18} />
             </div>
             <div>
-              <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff' }}>
+              <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)' }}>
                 Registrar Marca / Sesión
               </h3>
               <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -127,12 +127,12 @@ export default function PerformanceModal({
               required
               style={{
                 width: '100%',
-                background: 'var(--bg-surface)',
+                background: '#ffffff',
                 border: '1px solid var(--border-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 padding: '10px 12px',
-                fontSize: '13px',
-                color: '#ffffff',
+                fontSize: '13.5px',
+                color: 'var(--text-primary)',
                 outline: 'none'
               }}
             />
@@ -229,13 +229,13 @@ export default function PerformanceModal({
               required
               style={{
                 width: '100%',
-                background: 'var(--bg-surface)',
+                background: '#ffffff',
                 border: '1px solid var(--border-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 padding: '10px 12px',
                 fontSize: '13.5px',
                 fontWeight: '700',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 outline: 'none'
               }}
             />
@@ -252,17 +252,17 @@ export default function PerformanceModal({
                 onChange={(e) => setRpe(e.target.value)}
                 style={{
                   width: '100%',
-                  background: 'var(--bg-surface)',
+                  background: '#ffffff',
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 'var(--radius-sm)',
                   padding: '9px 8px',
                   fontSize: '12px',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   outline: 'none'
                 }}
               >
                 {[6, 7, 8, 9, 10].map(n => (
-                  <option key={n} value={n} style={{ background: '#1c1b26' }}>RPE {n}</option>
+                  <option key={n} value={n} style={{ background: '#ffffff', color: '#0f172a' }}>RPE {n}</option>
                 ))}
               </select>
             </div>
@@ -278,12 +278,12 @@ export default function PerformanceModal({
                 placeholder="RIR 1, bloqueo sólido..."
                 style={{
                   width: '100%',
-                  background: 'var(--bg-surface)',
+                  background: '#ffffff',
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 'var(--radius-sm)',
                   padding: '9px 12px',
                   fontSize: '12px',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   outline: 'none'
                 }}
               />

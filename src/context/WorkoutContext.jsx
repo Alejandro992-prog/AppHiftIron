@@ -96,6 +96,16 @@ export function WorkoutProvider({ children }) {
   // Multi-week assignments for general Box Competitors programming en memoria
   const [boxWeeklySchedule, setBoxWeeklySchedule] = useState({});
 
+  // Multi-week assignments for Groups (Turnos/Grupos horarios)
+  const [weeklyGroupPlans, setWeeklyGroupPlans] = useState(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('weekly_group_plans') : null;
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
   // Selected athlete in Admin Plan Manager (default: 'user-athlete-1')
   const [managingAthleteId, setManagingAthleteId] = useState('user-athlete-1');
 
@@ -398,6 +408,11 @@ export function WorkoutProvider({ children }) {
     setWeeklyAthletePlans(prev => {
       const athleteWeeks = prev[athleteId] || {};
       const sourcePlan = athleteWeeks[fromWeekKey] || INITIAL_ATHLETE_PLANS[athleteId] || {};
+      if (isSupabaseConfigured) {
+        Object.entries(sourcePlan).forEach(([dId, wId]) => {
+          saveWeeklyPlanInSupabase(athleteId, toWeekKey, dId, wId || null);
+        });
+      }
       return {
         ...prev,
         [athleteId]: {
@@ -406,6 +421,161 @@ export function WorkoutProvider({ children }) {
         }
       };
     });
+    celebrateCompletion();
+  };
+
+  // Asignar rutina a un GRUPO completo (y a todos los alumnos de ese grupo) para un día y semana específicos
+  const assignWorkoutToGroupDay = (groupId, athleteIds = [], dayId, workoutId, weekKey = selectedWeek) => {
+    if (!isCoachAdmin) {
+      safeLogger.warn('Violación de autorización: Solo el Head Coach puede programar rutinas por grupo.');
+      return;
+    }
+    if (!groupId) return;
+
+    setWeeklyGroupPlans(prev => {
+      const groupWeeks = prev[groupId] || {};
+      const targetWeek = groupWeeks[weekKey] || {};
+      const next = {
+        ...prev,
+        [groupId]: {
+          ...groupWeeks,
+          [weekKey]: {
+            ...targetWeek,
+            [dayId]: workoutId
+          }
+        }
+      };
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('weekly_group_plans', JSON.stringify(next));
+        }
+      } catch {
+        // Ignorar errores de cuota
+      }
+      return next;
+    });
+
+    if (Array.isArray(athleteIds) && athleteIds.length > 0) {
+      setWeeklyAthletePlans(prev => {
+        const next = { ...prev };
+        athleteIds.forEach(athId => {
+          const athWeeks = next[athId] || {};
+          const athTargetWeek = athWeeks[weekKey] || {};
+          next[athId] = {
+            ...athWeeks,
+            [weekKey]: {
+              ...athTargetWeek,
+              [dayId]: workoutId
+            }
+          };
+        });
+        return next;
+      });
+
+      if (isSupabaseConfigured) {
+        athleteIds.forEach(athId => {
+          saveWeeklyPlanInSupabase(athId, weekKey, dayId, workoutId);
+        });
+      }
+    }
+  };
+
+  // Copiar la programación de una semana entera de un GRUPO a otra semana (y replicarla en sus alumnos)
+  const copyGroupWeekPlan = (groupId, athleteIds = [], fromWeekKey, toWeekKey) => {
+    if (!isCoachAdmin || !groupId) return;
+
+    const firstAthId = athleteIds[0];
+    const fallbackPlan = firstAthId ? (weeklyAthletePlans[firstAthId]?.[fromWeekKey] || {}) : {};
+    const sourcePlan = weeklyGroupPlans[groupId]?.[fromWeekKey] || fallbackPlan;
+
+    setWeeklyGroupPlans(prev => {
+      const groupWeeks = prev[groupId] || {};
+      const next = {
+        ...prev,
+        [groupId]: {
+          ...groupWeeks,
+          [toWeekKey]: { ...sourcePlan }
+        }
+      };
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('weekly_group_plans', JSON.stringify(next));
+        }
+      } catch {
+        // Ignorar errores de cuota
+      }
+      return next;
+    });
+
+    if (Array.isArray(athleteIds) && athleteIds.length > 0) {
+      setWeeklyAthletePlans(prev => {
+        const next = { ...prev };
+        athleteIds.forEach(athId => {
+          const athWeeks = next[athId] || {};
+          next[athId] = {
+            ...athWeeks,
+            [toWeekKey]: { ...sourcePlan }
+          };
+        });
+        return next;
+      });
+
+      if (isSupabaseConfigured) {
+        athleteIds.forEach(athId => {
+          Object.entries(sourcePlan).forEach(([dId, wId]) => {
+            saveWeeklyPlanInSupabase(athId, toWeekKey, dId, wId || null);
+          });
+        });
+      }
+    }
+    celebrateCompletion();
+  };
+
+  // Replicar la semana actual de un alumno concreto a todo su grupo horario
+  const applyAthleteWeekToGroup = (sourceAthleteId, groupId, targetAthleteIds = [], weekKey = selectedWeek) => {
+    if (!isCoachAdmin || !sourceAthleteId || !groupId) return;
+    const sourcePlan = weeklyAthletePlans[sourceAthleteId]?.[weekKey] || INITIAL_ATHLETE_PLANS[sourceAthleteId] || {};
+
+    setWeeklyGroupPlans(prev => {
+      const groupWeeks = prev[groupId] || {};
+      const next = {
+        ...prev,
+        [groupId]: {
+          ...groupWeeks,
+          [weekKey]: { ...sourcePlan }
+        }
+      };
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('weekly_group_plans', JSON.stringify(next));
+        }
+      } catch {
+        // Ignorar errores de cuota
+      }
+      return next;
+    });
+
+    if (Array.isArray(targetAthleteIds) && targetAthleteIds.length > 0) {
+      setWeeklyAthletePlans(prev => {
+        const next = { ...prev };
+        targetAthleteIds.forEach(athId => {
+          const athWeeks = next[athId] || {};
+          next[athId] = {
+            ...athWeeks,
+            [weekKey]: { ...sourcePlan }
+          };
+        });
+        return next;
+      });
+
+      if (isSupabaseConfigured) {
+        targetAthleteIds.forEach(athId => {
+          Object.entries(sourcePlan).forEach(([dId, wId]) => {
+            saveWeeklyPlanInSupabase(athId, weekKey, dId, wId || null);
+          });
+        });
+      }
+    }
     celebrateCompletion();
   };
 
@@ -567,9 +737,13 @@ export function WorkoutProvider({ children }) {
       setSelectedDay,
       athletePlans: currentAthletePlan,
       weeklyAthletePlans,
+      weeklyGroupPlans,
       boxWeeklySchedule,
       assignWorkoutToAthleteDay,
       copyAthleteWeekPlan,
+      assignWorkoutToGroupDay,
+      copyGroupWeekPlan,
+      applyAthleteWeekToGroup,
       assignBoxWorkoutToDay,
       copyBoxWeekPlan,
       managingAthleteId,

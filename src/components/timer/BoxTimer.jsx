@@ -535,7 +535,7 @@ export default function BoxTimer({ initialPreset = null }) {
         {/* Sub-info details (EMOM tiempo acumulado) */}
         {mode === 'emom' && !isPrep && (
           <div style={{ fontSize: '13px', color: 'var(--text-secondary)', fontWeight: '600' }}>
-            Tiempo Total Transcurrido: <span style={{ color: '#ffffff' }}>{formatTime(seconds)}</span>
+            Tiempo Total Transcurrido: <span style={{ color: 'var(--text-primary)', fontWeight: '800' }}>{formatTime(seconds)}</span>
           </div>
         )}
 
@@ -556,7 +556,7 @@ export default function BoxTimer({ initialPreset = null }) {
             </span>
             <button
               onClick={() => setCompletedRounds(r => Math.max(0, r - 1))}
-              style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'var(--bg-secondary)', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             >
               <Minus size={14} />
             </button>
@@ -676,8 +676,8 @@ export default function BoxTimer({ initialPreset = null }) {
                     borderRadius: 'var(--radius-sm)',
                     fontSize: '11px',
                     fontWeight: '700',
-                    background: prepDuration === opt.sec ? 'var(--brand-pink)' : 'var(--bg-surface)',
-                    color: '#ffffff',
+                    background: prepDuration === opt.sec ? 'var(--brand-purple)' : 'var(--bg-surface)',
+                    color: prepDuration === opt.sec ? '#ffffff' : 'var(--text-primary)',
                     border: '1px solid var(--border-subtle)'
                   }}
                 >
@@ -716,7 +716,7 @@ export default function BoxTimer({ initialPreset = null }) {
                       fontSize: '12px',
                       fontWeight: '700',
                       background: targetMinutes === mins ? 'var(--brand-gradient)' : 'var(--bg-surface)',
-                      color: '#ffffff',
+                      color: targetMinutes === mins ? '#ffffff' : 'var(--text-primary)',
                       border: targetMinutes === mins ? 'none' : '1px solid var(--border-subtle)'
                     }}
                   >

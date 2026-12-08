@@ -31,7 +31,9 @@ export const AthletePayloadSchema = z.object({
   focus: cleanText(100).default(''),
   phone: cleanText(30).nullable().optional(),
   experience: cleanText(50).nullable().optional(),
-  injuries: cleanText(200).nullable().optional()
+  injuries: cleanText(200).nullable().optional(),
+  subscription_renewal_date: cleanText(30).nullable().optional(),
+  group_id: cleanText(64).nullable().optional()
 });
 
 export const PrPayloadSchema = z.object({
@@ -89,24 +91,34 @@ export const ReadinessLogPayloadSchema = z.object({
 });
 
 export const ExerciseBlockSchema = z.object({
-  name: cleanText(120).refine((val) => val.length > 0, 'Nombre de ejercicio requerido'),
-  sets: cleanText(40).default('3 series'),
-  reps: cleanText(50).default('10 reps'),
-  rir: cleanText(30).optional(),
-  notes: cleanText(300).optional().default(''),
-  rx: cleanText(100).optional()
+  name: cleanText(600).refine((val) => val.length > 0, 'Nombre de ejercicio requerido'),
+  sets: cleanText(60).optional().default(''),
+  reps: cleanText(80).optional().default(''),
+  rir: cleanText(40).optional(),
+  notes: cleanText(400).optional().default(''),
+  rx: cleanText(120).optional()
 });
 
 export const SectionSchema = z.object({
-  name: cleanText(100).default('BLOQUE 1'),
+  name: cleanText(160).default('BLOQUE 1'),
+  subtitle: cleanText(200).optional().default(''),
+  headerColor: cleanText(30).optional().default(''),
   duration: cleanText(40).default('15 min'),
   blockType: cleanText(40).default('traditional'),
+  callout: z.object({
+    title: cleanText(160).default(''),
+    text: cleanText(600).default('')
+  }).nullable().optional(),
   groupTimer: z.object({
-    seconds: z.number().min(5).max(3600).default(60),
-    label: cleanText(80).default('Descanso'),
+    seconds: z.number().min(0).max(3600).default(60),
+    minutes: z.number().min(0).max(180).optional(),
+    label: cleanText(100).default('Descanso'),
     type: cleanText(30).default('rest'),
     rounds: z.number().optional(),
-    intervalSeconds: z.number().optional()
+    intervalSeconds: z.number().optional(),
+    emomIntervalMinutes: z.number().optional(),
+    tabataWorkSeconds: z.number().optional(),
+    tabataRestSeconds: z.number().optional()
   }).optional().default({ seconds: 60, label: 'Descanso 60s', type: 'rest' }),
   exercises: z.array(ExerciseBlockSchema).max(30).default([])
 });
@@ -123,6 +135,18 @@ export const WorkoutPayloadSchema = z.object({
   level: cleanText(50).default('Todos los niveles'),
   description: cleanText(500).default(''),
   sections: z.array(SectionSchema).max(20).default([]),
+  view_mode: z.enum(['structured', 'classic']).default('structured'),
+  classic_content: z.string().max(10000).nullable().optional().default(''),
+  timer_settings: z.record(z.any()).optional().default({}),
+  updated_at: cleanText(50).optional()
+});
+
+export const GroupPayloadSchema = z.object({
+  id: cleanText(80).optional(),
+  name: cleanText(100).refine((val) => val.length > 0, 'El nombre del grupo es obligatorio'),
+  description: cleanText(500).nullable().optional().default(''),
+  color: cleanText(30).default('#ff2d78'),
+  created_at: cleanText(50).optional(),
   updated_at: cleanText(50).optional()
 });
 
@@ -142,4 +166,34 @@ export const UserConsentsPayloadSchema = z.object({
   policy_version: cleanText(50).default('v1.0_2026_ES'),
   updated_at: cleanText(50).optional()
 });
+
+export const AccessZoneSchema = z.enum(['traditional', 'competitors', 'open_box']);
+
+export const PlanPayloadSchema = z.object({
+  id: cleanText(80).optional(),
+  name: cleanText(100).refine((val) => val.length > 0, 'El nombre del plan es obligatorio'),
+  description: cleanText(500).nullable().optional(),
+  billing_type: z.enum(['sessions', 'time_based']).default('time_based'),
+  price_cents: z.number().int().min(0, 'El precio no puede ser negativo'),
+  currency: cleanText(10).default('EUR'),
+  duration_days: z.number().int().min(1).default(30),
+  session_limit: z.number().int().min(1).nullable().optional(),
+  access_zones: z.array(AccessZoneSchema).min(1, 'Debe incluir al menos una zona').default(['traditional']),
+  is_active: z.boolean().default(true),
+  updated_at: cleanText(50).optional()
+});
+
+export const SubscriptionPayloadSchema = z.object({
+  id: cleanText(80).optional(),
+  athlete_id: UuidSchema,
+  plan_id: cleanText(80).refine((val) => val.length > 0, 'El plan es obligatorio'),
+  status: z.enum(['active', 'expired', 'exhausted', 'cancelled', 'paused']).default('active'),
+  start_date: cleanText(20),
+  end_date: cleanText(20),
+  total_sessions: z.number().int().nullable().optional(),
+  remaining_sessions: z.number().int().nullable().optional(),
+  auto_renew: z.boolean().default(false),
+  updated_at: cleanText(50).optional()
+});
+
 

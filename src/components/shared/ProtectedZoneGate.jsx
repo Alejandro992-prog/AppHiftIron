@@ -67,7 +67,7 @@ export default function ProtectedZoneGate({
           <h2 style={{
             fontSize: '18px',
             fontWeight: '900',
-            color: '#ffffff',
+            color: 'var(--text-primary)',
             marginTop: '8px',
             lineHeight: 1.3
           }}>
@@ -98,7 +98,7 @@ export default function ProtectedZoneGate({
           flexDirection: 'column',
           gap: '8px'
         }}>
-          <span style={{ fontSize: '11px', fontWeight: '800', color: '#ffffff', textTransform: 'uppercase' }}>
+          <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-primary)', textTransform: 'uppercase' }}>
             ¿Qué incluye el Pase Competidor?
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)' }}>

@@ -5,7 +5,10 @@ import {
   ReadinessLogPayloadSchema,
   WorkoutPayloadSchema,
   CompletedExercisePayloadSchema,
-  UserConsentsPayloadSchema
+  UserConsentsPayloadSchema,
+  PlanPayloadSchema,
+  SubscriptionPayloadSchema,
+  GroupPayloadSchema
 } from './schemas';
 
 export const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -258,8 +261,8 @@ export function validateWorkoutPayload(workout) {
       .slice(0, 30)
       .map(ex => ({
         name: ex.name,
-        sets: ex.sets || '3 series',
-        reps: ex.reps || '10 reps',
+        sets: ex.sets !== undefined ? ex.sets : (sec.blockType === 'iron_card' ? '' : '3 series'),
+        reps: ex.reps !== undefined ? ex.reps : (sec.blockType === 'iron_card' ? '' : '10 reps'),
         rir: ex.rir || undefined,
         notes: ex.notes || '',
         rx: ex.rx || undefined
@@ -267,14 +270,23 @@ export function validateWorkoutPayload(workout) {
 
     return {
       name: sec.name || `BLOQUE ${idx + 1}`,
+      subtitle: sec.subtitle || '',
+      headerColor: sec.headerColor || '',
       duration: sec.duration || '15 min',
       blockType: sec.blockType || 'traditional',
+      callout: sec.callout && (sec.callout.title || sec.callout.text)
+        ? { title: sec.callout.title || '', text: sec.callout.text || '' }
+        : null,
       groupTimer: sec.groupTimer && typeof sec.groupTimer === 'object' ? {
-        seconds: Math.max(5, Math.min(3600, Number(sec.groupTimer.seconds) || 60)),
+        seconds: Math.max(0, Math.min(3600, Number(sec.groupTimer.seconds) || 60)),
+        minutes: sec.groupTimer.minutes !== undefined ? Number(sec.groupTimer.minutes) : undefined,
         label: sec.groupTimer.label || 'Descanso',
         type: sec.groupTimer.type || 'rest',
-        rounds: Number(sec.groupTimer.rounds) || undefined,
-        intervalSeconds: Number(sec.groupTimer.intervalSeconds) || undefined
+        rounds: sec.groupTimer.rounds !== undefined ? Number(sec.groupTimer.rounds) : undefined,
+        intervalSeconds: sec.groupTimer.intervalSeconds !== undefined ? Number(sec.groupTimer.intervalSeconds) : undefined,
+        emomIntervalMinutes: sec.groupTimer.emomIntervalMinutes !== undefined ? Number(sec.groupTimer.emomIntervalMinutes) : undefined,
+        tabataWorkSeconds: sec.groupTimer.tabataWorkSeconds !== undefined ? Number(sec.groupTimer.tabataWorkSeconds) : undefined,
+        tabataRestSeconds: sec.groupTimer.tabataRestSeconds !== undefined ? Number(sec.groupTimer.tabataRestSeconds) : undefined
       } : { seconds: 60, label: 'Descanso 60s', type: 'rest' },
       exercises: cleanExercises
     };
@@ -292,6 +304,9 @@ export function validateWorkoutPayload(workout) {
     level: workout.level || 'Todos los niveles',
     description: workout.description || '',
     sections: cleanSections,
+    view_mode: workout.viewMode || workout.view_mode || 'structured',
+    classic_content: workout.classicContent !== undefined ? workout.classicContent : (workout.classic_content || ''),
+    timer_settings: workout.timerSettings || workout.timer_settings || {},
     updated_at: new Date().toISOString()
   };
 
@@ -325,7 +340,9 @@ export function validateAthletePayload(athlete) {
     focus: athlete.focus || '',
     phone: athlete.phone || null,
     experience: athlete.experience || null,
-    injuries: athlete.injuries || null
+    injuries: athlete.injuries || null,
+    subscription_renewal_date: athlete.subscriptionRenewalDate || athlete.subscription_renewal_date || null,
+    group_id: athlete.groupId || athlete.group_id || null
   };
 
   const parsed = AthletePayloadSchema.safeParse(raw);
@@ -337,6 +354,31 @@ export function validateAthletePayload(athlete) {
     ...parsed.data,
     updated_at: new Date().toISOString()
   };
+}
+
+/**
+ * Validador para grupos de alumnos con Zod
+ */
+export function validateGroupPayload(group) {
+  if (!group || typeof group !== 'object') {
+    throw new Error('Datos de grupo no válidos.');
+  }
+
+  const raw = {
+    id: group.id ? sanitizeText(group.id, 80) : generateSecureId('grp'),
+    name: group.name,
+    description: group.description || '',
+    color: group.color || '#ff2d78',
+    created_at: group.created_at || new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  };
+
+  const parsed = GroupPayloadSchema.safeParse(raw);
+  if (!parsed.success) {
+    const errorMsg = parsed.error.issues[0]?.message || 'Datos de grupo no válidos.';
+    throw new Error(errorMsg);
+  }
+  return parsed.data;
 }
 
 /**
@@ -388,6 +430,62 @@ export function validateUserConsentsPayload(athleteId, consents) {
   }
   return parsed.data;
 }
+
+/**
+ * Validador para creación y edición de tarifas y planes
+ */
+export function validatePlanPayload(input) {
+  const raw = {
+    id: input.id ? sanitizeText(input.id, 80) : undefined,
+    name: sanitizeText(input.name, 100),
+    description: input.description ? sanitizeText(input.description, 500) : null,
+    billing_type: input.billing_type === 'sessions' ? 'sessions' : 'time_based',
+    price_cents: Number.isInteger(input.price_cents) ? input.price_cents : Math.round((Number(input.price) || 0) * 100),
+    currency: sanitizeText(input.currency || 'EUR', 10),
+    duration_days: parseInt(input.duration_days, 10) || 30,
+    session_limit: input.billing_type === 'sessions' ? (parseInt(input.session_limit, 10) || null) : null,
+    access_zones: Array.isArray(input.access_zones) && input.access_zones.length > 0 ? input.access_zones : ['traditional'],
+    is_active: input.is_active !== undefined ? Boolean(input.is_active) : true,
+    updated_at: new Date().toISOString()
+  };
+
+  const parsed = PlanPayloadSchema.safeParse(raw);
+  if (!parsed.success) {
+    const errorMsg = parsed.error.issues[0]?.message || 'Datos de tarifa no válidos.';
+    throw new Error(errorMsg);
+  }
+  return parsed.data;
+}
+
+/**
+ * Validador para suscripción / asignación de membresía a un atleta
+ */
+export function validateSubscriptionPayload(input) {
+  if (!isValidUuid(input.athlete_id)) {
+    throw new Error('Identificador de atleta no válido.');
+  }
+
+  const raw = {
+    id: input.id ? sanitizeText(input.id, 80) : undefined,
+    athlete_id: input.athlete_id,
+    plan_id: sanitizeText(input.plan_id, 80),
+    status: input.status || 'active',
+    start_date: sanitizeText(input.start_date, 20),
+    end_date: sanitizeText(input.end_date, 20),
+    total_sessions: input.total_sessions !== undefined ? Number(input.total_sessions) : null,
+    remaining_sessions: input.remaining_sessions !== undefined ? Number(input.remaining_sessions) : null,
+    auto_renew: Boolean(input.auto_renew),
+    updated_at: new Date().toISOString()
+  };
+
+  const parsed = SubscriptionPayloadSchema.safeParse(raw);
+  if (!parsed.success) {
+    const errorMsg = parsed.error.issues[0]?.message || 'Datos de suscripción no válidos.';
+    throw new Error(errorMsg);
+  }
+  return parsed.data;
+}
+
 
 
 

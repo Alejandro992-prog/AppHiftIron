@@ -32,3 +32,9 @@ android/app/build/
 android/local.properties
 android/*.iml
 android/app/*.iml
+
+# Vercel
+.vercel
+
+
+.vercel

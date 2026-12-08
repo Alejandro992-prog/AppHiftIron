@@ -108,7 +108,7 @@ export default function PRTracker() {
                 </button>
               </div>
 
-              <h4 style={{ fontSize: '14px', fontWeight: '800', color: '#ffffff', marginTop: '6px' }}>
+              <h4 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', marginTop: '6px' }}>
                 {pr.exercise}
               </h4>
             </div>
@@ -161,7 +161,7 @@ export default function PRTracker() {
             flexDirection: 'column',
             gap: '14px'
           }}>
-            <h3 style={{ fontSize: '17px', fontWeight: '800', color: '#ffffff' }}>
+            <h3 style={{ fontSize: '17px', fontWeight: '800', color: 'var(--text-primary)' }}>
               Registrar Nuevo PR / Marca
             </h3>
 

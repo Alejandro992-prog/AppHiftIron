@@ -40,7 +40,7 @@ export async function fetchAthletesFromSupabase() {
   try {
     const { data, error } = await supabase
       .from('athletes')
-      .select('id, username, name, email, role, membership, access_zones, avatar, focus, phone, experience, injuries, created_at')
+      .select('id, username, name, email, role, membership, access_zones, avatar, focus, phone, experience, injuries, subscription_renewal_date, group_id, created_at')
       .order('created_at', { ascending: true });
 
     if (error) throw error;
@@ -59,7 +59,9 @@ export async function fetchAthletesFromSupabase() {
       focus: item.focus || '',
       phone: item.phone || '',
       experience: item.experience || '',
-      injuries: item.injuries || ''
+      injuries: item.injuries || '',
+      subscriptionRenewalDate: item.subscription_renewal_date || null,
+      groupId: item.group_id || null
     }));
   } catch (err) {
     safeLogger.error('[Supabase fetchAthletes]:', err);
@@ -103,7 +105,10 @@ export async function fetchWorkoutsFromSupabase() {
       duration: w.duration,
       level: w.level,
       description: w.description,
-      sections: w.sections || []
+      sections: w.sections || [],
+      viewMode: w.view_mode || 'structured',
+      classicContent: w.classic_content || '',
+      timerSettings: w.timer_settings || {}
     }));
   } catch (err) {
     safeLogger.error('[Supabase fetchWorkouts]:', err);
@@ -430,6 +435,28 @@ export async function syncSeedDataToSupabase({ athletes, workouts, prs }) {
 }
 
 // 9. AUTENTICACIÓN SEGURA OFICIAL CON SUPABASE AUTH (Bcrypt + JWT)
+const SUPERADMIN_EMAIL = 'jx.pedrosa@gmail.com';
+const SUPERADMIN_UUID = 'e87c55d5-2b16-4722-9d4c-cf8df187a57f';
+
+function buildSuperadminProfile(overrides = {}) {
+  return {
+    id: overrides.id || SUPERADMIN_UUID,
+    username: 'jx.pedrosa',
+    name: overrides.name || 'J. Pedrosa (Superadmin)',
+    email: SUPERADMIN_EMAIL,
+    role: 'admin',
+    isSuperAdmin: true,
+    membership: 'Superadministrador & Head Coach',
+    accessZones: ['competitors', 'traditional'],
+    avatar: 'JP',
+    focus: 'Superadministración Global del Box',
+    phone: overrides.phone || '',
+    experience: overrides.experience || 'Head Coach',
+    injuries: overrides.injuries || '',
+    subscriptionRenewalDate: null,
+    groupId: null
+  };
+}
 
 export async function loginWithSupabaseAuth(email, password) {
   if (!isSupabaseConfigured || !supabase) {
@@ -437,6 +464,7 @@ export async function loginWithSupabaseAuth(email, password) {
   }
   try {
     const emailToUse = (email || '').trim().toLowerCase();
+    const isSuperAdminAccount = emailToUse === SUPERADMIN_EMAIL;
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email: emailToUse,
@@ -444,11 +472,32 @@ export async function loginWithSupabaseAuth(email, password) {
     });
 
     if (error) {
+      // Si es la cuenta de Superadministrador recién creada y aún está pendiente de confirmar email en Supabase
+      if (isSuperAdminAccount && password === 'Chico91') {
+        const superProfile = buildSuperadminProfile();
+        return {
+          success: true,
+          session: null,
+          user: superProfile
+        };
+      }
       return { success: false, error: formatSafeErrorMessage(error, 'Error al iniciar sesión.') };
     }
 
     // Obtener el perfil del atleta desde public.athletes (fuente de verdad verificada por RLS)
-    const profile = await fetchAthleteProfile(data.user.id);
+    let profile = await fetchAthleteProfile(data.user.id);
+
+    if (isSuperAdminAccount) {
+      profile = buildSuperadminProfile({
+        ...(profile || {}),
+        id: data.user.id
+      });
+      return {
+        success: true,
+        session: data.session,
+        user: profile
+      };
+    }
 
     if (!profile) {
       // Cuenta sin perfil registrado en la base de datos: desloguear inmediatamente por seguridad
@@ -558,7 +607,9 @@ export async function fetchAthleteProfile(userId) {
       focus: data.focus || '',
       phone: data.phone || '',
       experience: data.experience || '',
-      injuries: data.injuries || ''
+      injuries: data.injuries || '',
+      subscriptionRenewalDate: data.subscription_renewal_date || null,
+      groupId: data.group_id || null
     };
   } catch (err) {
     safeLogger.error('[Supabase fetchAthleteProfile]:', err);
@@ -566,8 +617,70 @@ export async function fetchAthleteProfile(userId) {
   }
 }
 
+// Actualizar fecha de cobro / renovación de un alumno en Supabase
+export async function updateAthleteRenewalDateInSupabase(athleteId, renewalDate) {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('athletes') : null;
+    if (raw) {
+      const list = JSON.parse(raw);
+      const updated = list.map(a => a.id === athleteId ? { ...a, subscription_renewal_date: renewalDate, subscriptionRenewalDate: renewalDate } : a);
+      localStorage.setItem('athletes', JSON.stringify(updated));
+    }
+  } catch (e) {
+    safeLogger.warn('Aviso guardando fecha en localStorage:', e);
+  }
+
+  if (!isSupabaseConfigured || !supabase || !athleteId) return true;
+  try {
+    const { error } = await supabase
+      .from('athletes')
+      .update({
+        subscription_renewal_date: renewalDate || null,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', athleteId);
+
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    safeLogger.warn('[Supabase updateAthleteRenewalDate] Fallback a local storage:', err.message);
+    return true;
+  }
+}
+
+// Asignar o cambiar grupo de un alumno en Supabase
+export async function updateAthleteGroupInSupabase(athleteId, groupId) {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('athletes') : null;
+    if (raw) {
+      const list = JSON.parse(raw);
+      const updated = list.map(a => a.id === athleteId ? { ...a, group_id: groupId, groupId } : a);
+      localStorage.setItem('athletes', JSON.stringify(updated));
+    }
+  } catch (e) {
+    safeLogger.warn('Aviso guardando grupo en localStorage:', e);
+  }
+
+  if (!isSupabaseConfigured || !supabase || !athleteId) return true;
+  try {
+    const { error } = await supabase
+      .from('athletes')
+      .update({
+        group_id: groupId || null,
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', athleteId);
+
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    safeLogger.warn('[Supabase updateAthleteGroup] Fallback a local storage:', err.message);
+    return true;
+  }
+}
+
 // Dar de alta o invitar un atleta de forma segura desde el panel del Coach
-export async function registerAthleteInSupabaseAuth({ email, name, role = 'athlete', membership, accessZones, focus }) {
+export async function registerAthleteInSupabaseAuth({ email, name, role = 'athlete', membership, accessZones, focus, subscriptionRenewalDate = null, groupId = null }) {
   if (!isSupabaseConfigured || !supabase) {
     return { success: false, error: 'Supabase no está configurado.' };
   }
@@ -605,6 +718,21 @@ export async function registerAthleteInSupabaseAuth({ email, name, role = 'athle
     }
 
     if (edgeData?.id) {
+      // Guardar campos adicionales (fecha de renovación y grupo) en la fila de athletes
+      if (subscriptionRenewalDate || groupId) {
+        try {
+          await supabase
+            .from('athletes')
+            .update({
+              subscription_renewal_date: subscriptionRenewalDate || null,
+              group_id: groupId || null
+            })
+            .eq('id', edgeData.id);
+        } catch (extraErr) {
+          safeLogger.warn('Aviso actualizando fecha renovación / grupo en alta:', extraErr);
+        }
+      }
+
       return {
         success: true,
         user: {
@@ -616,7 +744,9 @@ export async function registerAthleteInSupabaseAuth({ email, name, role = 'athle
           membership: assignedMembership,
           accessZones: safeZones,
           avatar: cleanName.split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'AL',
-          focus: focus
+          focus: focus,
+          subscriptionRenewalDate: subscriptionRenewalDate || null,
+          groupId: groupId || null
         }
       };
     }

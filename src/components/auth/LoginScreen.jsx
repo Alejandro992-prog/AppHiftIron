@@ -162,12 +162,12 @@ export default function LoginScreen({ initialView = 'login' }) {
           }}>
             <BrandLogo size="lg" layout="vertical" />
             <div style={{ marginTop: '4px' }}>
-              <h1 style={{ fontSize: '18px', fontWeight: '900', color: '#ffffff', letterSpacing: '-0.01em' }}>
+              <h1 style={{ fontSize: '18px', fontWeight: '900', color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
                 {view === 'login' && 'Acceso a la App'}
                 {view === 'forgot_password' && 'Recuperar Contraseña'}
                 {view === 'reset_password' && 'Crea tu Nueva Contraseña'}
               </h1>
-              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px', lineHeight: 1.45 }}>
+              <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '4px', lineHeight: 1.45 }}>
                 {view === 'login' && 'Introduce tus credenciales para acceder a tus entrenamientos.'}
                 {view === 'forgot_password' && 'Te enviaremos un enlace oficial a tu correo para restablecer tu clave.'}
                 {view === 'reset_password' && 'Establece una contraseña segura para tu cuenta de atleta o coach.'}
@@ -184,13 +184,13 @@ export default function LoginScreen({ initialView = 'login' }) {
               className="animate-fade-in"
               style={{
                 width: '100%',
-                background: 'var(--bg-secondary)',
+                background: '#ffffff',
                 border: '1px solid var(--border-subtle)',
-                borderRadius: 'var(--radius-lg)',
-                padding: '22px 18px',
+                borderRadius: '20px',
+                padding: '24px 20px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '14px',
+                gap: '16px',
                 boxShadow: 'var(--shadow-md)'
               }}
             >
@@ -202,9 +202,9 @@ export default function LoginScreen({ initialView = 'login' }) {
                   gap: '8px',
                   padding: '10px 12px',
                   borderRadius: 'var(--radius-sm)',
-                  background: 'var(--color-danger-bg)',
-                  border: '1px solid rgba(239, 68, 68, 0.3)',
-                  color: 'var(--color-danger)',
+                  background: 'rgba(239, 68, 68, 0.1)',
+                  border: '1px solid rgba(239, 68, 68, 0.25)',
+                  color: '#dc2626',
                   fontSize: '12px',
                   fontWeight: '600'
                 }}>
@@ -215,19 +215,19 @@ export default function LoginScreen({ initialView = 'login' }) {
 
               {/* Email */}
               <div>
-                <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
                   CORREO ELECTRÓNICO
                 </label>
                 <div style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '10px',
-                  background: 'var(--bg-surface)',
+                  background: '#ffffff',
                   borderRadius: 'var(--radius-sm)',
                   padding: '11px 14px',
-                  border: '1px solid var(--border-subtle)'
+                  border: '1.5px solid var(--border-subtle)'
                 }}>
-                  <Mail size={16} color="var(--brand-lilac-light)" />
+                  <Mail size={16} color="var(--brand-purple)" />
                   <input
                     type="email"
                     placeholder="ej: atleta@ejemplo.com"
@@ -236,12 +236,13 @@ export default function LoginScreen({ initialView = 'login' }) {
                     autoComplete="email"
                     required
                     style={{
-                      background: 'none',
+                      background: 'transparent',
                       border: 'none',
                       outline: 'none',
                       width: '100%',
-                      fontSize: '13.5px',
-                      color: '#ffffff'
+                      fontSize: '14px',
+                      color: 'var(--text-primary)',
+                      caretColor: 'var(--brand-purple)'
                     }}
                   />
                 </div>
@@ -249,8 +250,8 @@ export default function LoginScreen({ initialView = 'login' }) {
 
               {/* Password */}
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
-                  <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)' }}>
                     CONTRASEÑA
                   </label>
                   <button
@@ -263,7 +264,7 @@ export default function LoginScreen({ initialView = 'login' }) {
                     style={{
                       fontSize: '11px',
                       fontWeight: '700',
-                      color: 'var(--brand-pink)',
+                      color: 'var(--brand-purple)',
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
@@ -277,12 +278,12 @@ export default function LoginScreen({ initialView = 'login' }) {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '10px',
-                  background: 'var(--bg-surface)',
+                  background: '#ffffff',
                   borderRadius: 'var(--radius-sm)',
                   padding: '11px 14px',
-                  border: '1px solid var(--border-subtle)'
+                  border: '1.5px solid var(--border-subtle)'
                 }}>
-                  <Lock size={16} color="var(--brand-lilac-light)" />
+                  <Lock size={16} color="var(--brand-purple)" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     placeholder="Tu contraseña"
@@ -291,12 +292,13 @@ export default function LoginScreen({ initialView = 'login' }) {
                     autoComplete="current-password"
                     required
                     style={{
-                      background: 'none',
+                      background: 'transparent',
                       border: 'none',
                       outline: 'none',
                       width: '100%',
-                      fontSize: '13.5px',
-                      color: '#ffffff'
+                      fontSize: '14px',
+                      color: 'var(--text-primary)',
+                      caretColor: 'var(--brand-purple)'
                     }}
                   />
                   <button
@@ -381,11 +383,11 @@ export default function LoginScreen({ initialView = 'login' }) {
                     <CheckCircle2 size={24} />
                   </div>
                   <div>
-                    <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff' }}>
+                    <h3 style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-primary)' }}>
                       ¡Correo de recuperación enviado!
                     </h3>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.45 }}>
-                      Hemos enviado un enlace a <strong style={{ color: '#ffffff' }}>{resetEmail}</strong>. 
+                      Hemos enviado un enlace a <strong style={{ color: 'var(--text-primary)' }}>{resetEmail}</strong>. 
                       Pulsa en el enlace que has recibido para crear tu nueva contraseña.
                     </p>
                     <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px' }}>
@@ -434,19 +436,19 @@ export default function LoginScreen({ initialView = 'login' }) {
                   )}
 
                   <div>
-                    <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                    <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
                       TU CORREO ELECTRÓNICO
                     </label>
                     <div style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: '10px',
-                      background: 'var(--bg-surface)',
+                      background: '#ffffff',
                       borderRadius: 'var(--radius-sm)',
                       padding: '11px 14px',
-                      border: '1px solid var(--border-subtle)'
+                      border: '1.5px solid var(--border-subtle)'
                     }}>
-                      <Mail size={16} color="var(--brand-lilac-light)" />
+                      <Mail size={16} color="var(--brand-purple)" />
                       <input
                         type="email"
                         placeholder="atleta@ejemplo.com"
@@ -456,12 +458,13 @@ export default function LoginScreen({ initialView = 'login' }) {
                         required
                         autoFocus
                         style={{
-                          background: 'none',
+                          background: 'transparent',
                           border: 'none',
                           outline: 'none',
                           width: '100%',
-                          fontSize: '13.5px',
-                          color: '#ffffff'
+                          fontSize: '14px',
+                          color: 'var(--text-primary)',
+                          caretColor: 'var(--brand-purple)'
                         }}
                       />
                     </div>
@@ -521,13 +524,13 @@ export default function LoginScreen({ initialView = 'login' }) {
               className="animate-fade-in"
               style={{
                 width: '100%',
-                background: 'var(--bg-secondary)',
+                background: '#ffffff',
                 border: '1px solid var(--border-subtle)',
-                borderRadius: 'var(--radius-lg)',
-                padding: '22px 18px',
+                borderRadius: '20px',
+                padding: '24px 20px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '14px',
+                gap: '16px',
                 boxShadow: 'var(--shadow-md)'
               }}
             >
@@ -555,11 +558,11 @@ export default function LoginScreen({ initialView = 'login' }) {
                     <CheckCircle2 size={28} />
                   </div>
                   <div>
-                    <h3 style={{ fontSize: '16px', fontWeight: '800', color: '#ffffff' }}>
+                    <h3 style={{ fontSize: '16px', fontWeight: '800', color: 'var(--text-primary)' }}>
                       ¡Contraseña actualizada con éxito!
                     </h3>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.45 }}>
-                      Tu nueva clave ya está activa y protegida con cifrado Bcrypt en Supabase.
+                      Tu nueva clave ya está activa y protegida con cifrado en Supabase.
                     </p>
                   </div>
 
@@ -592,9 +595,9 @@ export default function LoginScreen({ initialView = 'login' }) {
                       gap: '8px',
                       padding: '10px 12px',
                       borderRadius: 'var(--radius-sm)',
-                      background: 'var(--color-danger-bg)',
-                      border: '1px solid rgba(239, 68, 68, 0.3)',
-                      color: 'var(--color-danger)',
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      color: '#dc2626',
                       fontSize: '12px',
                       fontWeight: '600'
                     }}>
@@ -605,19 +608,19 @@ export default function LoginScreen({ initialView = 'login' }) {
 
                   {/* Input Nueva Contraseña */}
                   <div>
-                    <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                    <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
                       NUEVA CONTRASEÑA
                     </label>
                     <div style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: '10px',
-                      background: 'var(--bg-surface)',
+                      background: '#ffffff',
                       borderRadius: 'var(--radius-sm)',
                       padding: '11px 14px',
-                      border: '1px solid var(--border-subtle)'
+                      border: '1.5px solid var(--border-subtle)'
                     }}>
-                      <KeyRound size={16} color="var(--brand-lilac-light)" />
+                      <KeyRound size={16} color="var(--brand-purple)" />
                       <input
                         type={showNewPassword ? 'text' : 'password'}
                         placeholder="Mínimo 6 caracteres"
@@ -628,12 +631,13 @@ export default function LoginScreen({ initialView = 'login' }) {
                         minLength={6}
                         autoFocus
                         style={{
-                          background: 'none',
+                          background: 'transparent',
                           border: 'none',
                           outline: 'none',
                           width: '100%',
-                          fontSize: '13.5px',
-                          color: '#ffffff'
+                          fontSize: '14px',
+                          color: 'var(--text-primary)',
+                          caretColor: 'var(--brand-purple)'
                         }}
                       />
                       <button
@@ -656,19 +660,19 @@ export default function LoginScreen({ initialView = 'login' }) {
 
                   {/* Input Confirmar Contraseña */}
                   <div>
-                    <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                    <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
                       CONFIRMAR NUEVA CONTRASEÑA
                     </label>
                     <div style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: '10px',
-                      background: 'var(--bg-surface)',
+                      background: '#ffffff',
                       borderRadius: 'var(--radius-sm)',
                       padding: '11px 14px',
-                      border: '1px solid var(--border-subtle)'
+                      border: '1.5px solid var(--border-subtle)'
                     }}>
-                      <Lock size={16} color="var(--brand-lilac-light)" />
+                      <Lock size={16} color="var(--brand-purple)" />
                       <input
                         type={showNewPassword ? 'text' : 'password'}
                         placeholder="Repite la contraseña"
@@ -678,12 +682,13 @@ export default function LoginScreen({ initialView = 'login' }) {
                         required
                         minLength={6}
                         style={{
-                          background: 'none',
+                          background: 'transparent',
                           border: 'none',
                           outline: 'none',
                           width: '100%',
-                          fontSize: '13.5px',
-                          color: '#ffffff'
+                          fontSize: '14px',
+                          color: 'var(--text-primary)',
+                          caretColor: 'var(--brand-purple)'
                         }}
                       />
                     </div>

@@ -69,13 +69,13 @@ export default function CompetitorAdaptationCard({
               <span style={{
                 fontSize: '11.5px',
                 fontWeight: '900',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 fontFamily: 'monospace'
               }}>
                 {scoreDisplay}/10
               </span>
             </div>
-            <h4 style={{ fontSize: '13px', fontWeight: '800', color: '#ffffff', margin: 0, lineHeight: 1.25 }}>
+            <h4 style={{ fontSize: '13px', fontWeight: '800', color: 'var(--text-primary)', margin: 0, lineHeight: 1.25 }}>
               {headline}
             </h4>
           </div>

@@ -381,15 +381,15 @@ export default function InstagramStoryModal({ isOpen, onClose, workoutData = {} 
           width: '100%',
           maxWidth: '460px',
           maxHeight: '92vh',
-          background: 'radial-gradient(circle at 50% 0%, #1e1230 0%, #0d0d14 100%)',
+          background: '#ffffff',
           borderRadius: '24px',
-          border: '1.5px solid rgba(255, 45, 120, 0.4)',
+          border: '1px solid var(--border-subtle)',
           overflowY: 'auto',
           padding: '18px',
           display: 'flex',
           flexDirection: 'column',
           gap: '14px',
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8)'
+          boxShadow: 'var(--shadow-lg)'
         }}
       >
         {/* Header */}
@@ -409,7 +409,7 @@ export default function InstagramStoryModal({ isOpen, onClose, workoutData = {} 
               <Camera size={18} />
             </div>
             <div>
-              <h2 style={{ fontSize: '16px', fontWeight: '900', color: '#ffffff', margin: 0 }}>
+              <h2 style={{ fontSize: '16px', fontWeight: '900', color: 'var(--text-primary)', margin: 0 }}>
                 Compartir en Instagram Stories
               </h2>
               <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: 0 }}>
@@ -473,9 +473,9 @@ export default function InstagramStoryModal({ isOpen, onClose, workoutData = {} 
               placeholder="ej: 14:25 RX / 95 kg / 240 reps"
               style={{
                 width: '100%',
-                background: 'var(--bg-surface)',
-                border: '1.5px solid var(--brand-pink)',
-                color: '#ffffff',
+                background: '#ffffff',
+                border: '1.5px solid var(--brand-purple-border)',
+                color: 'var(--text-primary)',
                 padding: '9px 12px',
                 borderRadius: 'var(--radius-sm)',
                 fontSize: '14px',
@@ -497,9 +497,9 @@ export default function InstagramStoryModal({ isOpen, onClose, workoutData = {} 
               placeholder="ej: Superando límites en HIFT Iron Box."
               style={{
                 width: '100%',
-                background: 'var(--bg-surface)',
+                background: '#ffffff',
                 border: '1px solid var(--border-subtle)',
-                color: '#ffffff',
+                color: 'var(--text-primary)',
                 padding: '8px 12px',
                 borderRadius: 'var(--radius-sm)',
                 fontSize: '13px',
@@ -559,9 +559,9 @@ export default function InstagramStoryModal({ isOpen, onClose, workoutData = {} 
                     borderRadius: 'var(--radius-xs)',
                     fontSize: '11px',
                     fontWeight: '800',
-                    background: selectedTheme === t.id ? 'rgba(255, 255, 255, 0.12)' : 'var(--bg-surface)',
+                    background: selectedTheme === t.id ? 'var(--brand-purple-tint)' : '#ffffff',
                     border: selectedTheme === t.id ? `1.5px solid ${t.primary}` : '1px solid var(--border-subtle)',
-                    color: '#ffffff',
+                    color: 'var(--text-primary)',
                     cursor: 'pointer'
                   }}
                 >
@@ -581,9 +581,9 @@ export default function InstagramStoryModal({ isOpen, onClose, workoutData = {} 
             style={{
               padding: '13px 10px',
               borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-surface-elevated)',
-              border: '1.5px solid var(--border-highlight)',
-              color: '#ffffff',
+              background: 'var(--bg-secondary)',
+              border: '1.5px solid var(--border-subtle)',
+              color: 'var(--text-primary)',
               fontSize: '12.5px',
               fontWeight: '800',
               display: 'flex',

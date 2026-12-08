@@ -12,8 +12,13 @@ import {
   VolumeX,
   Percent,
   Camera,
-  Dumbbell
+  Dumbbell,
+  FileText,
+  Copy,
+  CheckCheck
 } from 'lucide-react';
+import BoxTimer from '../timer/BoxTimer';
+import InlineBlockTimer from '../timer/InlineBlockTimer';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkouts } from '../../context/WorkoutContext';
 import CompetitorReadinessGate from '../competitors/CompetitorReadinessGate';
@@ -56,6 +61,18 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
 
   // Active section/group index (stepper)
   const [hasCompletedWorkout, setHasCompletedWorkout] = useState(false);
+  const [copiedClassic, setCopiedClassic] = useState(false);
+  const handleCopyClassic = () => {
+    if (workout?.classicContent) {
+      try {
+        navigator.clipboard.writeText(workout.classicContent);
+        setCopiedClassic(true);
+        setTimeout(() => setCopiedClassic(false), 2000);
+      } catch (e) {
+        console.error('Error copying classic content:', e);
+      }
+    }
+  };
   const [prevInitialIndex, setPrevInitialIndex] = useState(workout?.initialSectionIndex);
   const [activeGroupIndex, setActiveGroupIndex] = useState(workout?.initialSectionIndex || 0);
 
@@ -278,9 +295,9 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
               gap: '5px',
               padding: '6px 10px',
               borderRadius: 'var(--radius-full)',
-              background: 'linear-gradient(135deg, rgba(255, 45, 120, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)',
-              border: '1px solid rgba(168, 85, 247, 0.4)',
-              color: '#ffffff',
+              background: 'linear-gradient(135deg, rgba(88, 50, 230, 0.1) 0%, rgba(124, 58, 237, 0.1) 100%)',
+              border: '1px solid rgba(88, 50, 230, 0.3)',
+              color: 'var(--brand-purple)',
               fontSize: '11px',
               fontWeight: '800',
               cursor: 'pointer'
@@ -340,6 +357,255 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
         </div>
       )}
 
+      {/* =====================================================================
+          FORMATO FICHA IRON PROGRAM (EXACTO AL PNG IMPORTADO + CRONO POR BLOQUE)
+         ===================================================================== */}
+      {(workout?.timerSettings?.layout === 'iron_card' || sections.some(s => s.blockType === 'iron_card')) ? (
+        <div
+          className="animate-fade-in"
+          style={{
+            background: '#F4F7FA',
+            borderRadius: '20px',
+            padding: '14px',
+            border: '1px solid #e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px'
+          }}
+        >
+          {/* Cabecera Azul Marino Oscuro idéntica al PNG */}
+          <div style={{
+            background: '#13233A',
+            borderRadius: '16px',
+            padding: '18px 20px',
+            color: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            boxShadow: '0 6px 18px rgba(19, 35, 58, 0.22)'
+          }}>
+            <span style={{
+              fontSize: '11px',
+              fontWeight: '800',
+              letterSpacing: '0.08em',
+              color: '#cbd5e1',
+              textTransform: 'uppercase'
+            }}>
+              {workout.timerSettings?.brandHeader || 'HIFT IRON BOX / IRON PROGRAM'}
+            </span>
+            <h1 style={{
+              fontSize: '24px',
+              fontWeight: '900',
+              color: '#ffffff',
+              margin: 0,
+              lineHeight: 1.15,
+              letterSpacing: '0.01em'
+            }}>
+              {workout.title}
+            </h1>
+            {(workout.timerSettings?.sessionMeta || workout.subtitle) && (
+              <span style={{
+                fontSize: '11.5px',
+                fontWeight: '800',
+                letterSpacing: '0.06em',
+                color: '#e2e8f0',
+                textTransform: 'uppercase',
+                marginTop: '2px'
+              }}>
+                {workout.timerSettings?.sessionMeta || workout.subtitle}
+              </span>
+            )}
+          </div>
+
+          {/* Adaptation Banner for Competitor workouts */}
+          {isCompetitorWorkout && todayEntry && (
+            <CompetitorAdaptationCard
+              todayEntry={todayEntry}
+              onEditTest={openReadinessModal}
+              variant="compact"
+            />
+          )}
+
+          {/* Bloques de la Ficha en el mismo orden y colores del PNG */}
+          {sections.map((sec, sIdx) => {
+            const blockColor = sec.headerColor || '#13233A';
+            const hasTimer = sec.groupTimer && sec.groupTimer.type && sec.groupTimer.type !== 'none';
+
+            return (
+              <div key={sIdx} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {/* Banner de color del bloque */}
+                <div style={{
+                  background: blockColor,
+                  borderRadius: '14px',
+                  padding: '13px 16px',
+                  color: '#ffffff',
+                  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.1)'
+                }}>
+                  <div style={{
+                    fontSize: '16px',
+                    fontWeight: '900',
+                    color: '#ffffff',
+                    lineHeight: 1.2,
+                    letterSpacing: '0.02em',
+                    textTransform: 'uppercase'
+                  }}>
+                    {sec.name}
+                  </div>
+                  {sec.subtitle && (
+                    <div style={{
+                      fontSize: '12px',
+                      fontWeight: '500',
+                      color: 'rgba(255, 255, 255, 0.9)',
+                      marginTop: '3px'
+                    }}>
+                      {sec.subtitle}
+                    </div>
+                  )}
+                </div>
+
+                {/* Cronómetro Interactivo exclusivo de este bloque (configurado por el Coach) */}
+                {hasTimer && (
+                  <InlineBlockTimer
+                    groupTimer={sec.groupTimer}
+                    accentColor={blockColor}
+                  />
+                )}
+
+                {/* Tarjetas blancas numeradas de los pasos (1, 2, 3, 4...) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {(sec.exercises || []).map((ex, eIdx) => {
+                    const key = getExerciseKey(sIdx, eIdx);
+                    const isChecked = !!completedExercises[key] || !!completedExercises[`${workout.id}_${sIdx}_${eIdx}`];
+
+                    return (
+                      <div
+                        key={eIdx}
+                        onClick={() => toggleExercise(key)}
+                        style={{
+                          background: isChecked ? '#f0fdf4' : '#ffffff',
+                          borderRadius: '14px',
+                          padding: '14px 15px',
+                          border: isChecked ? '1.5px solid #86efac' : '1px solid #e2e8f0',
+                          boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '12px',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <div style={{
+                          width: '30px',
+                          height: '30px',
+                          borderRadius: '8px',
+                          background: isChecked ? '#10b981' : blockColor,
+                          color: '#ffffff',
+                          fontSize: '13.5px',
+                          fontWeight: '900',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          marginTop: '1px'
+                        }}>
+                          {isChecked ? <Check size={16} strokeWidth={3} /> : eIdx + 1}
+                        </div>
+
+                        <div style={{
+                          flex: 1,
+                          fontSize: '14px',
+                          lineHeight: 1.5,
+                          fontWeight: '500',
+                          color: isChecked ? '#64748b' : '#1e293b',
+                          textDecoration: isChecked ? 'line-through' : 'none'
+                        }}>
+                          {ex.name}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Caja informativa menta (ej: ¿Cómo elegir el peso? / Cómo leer esta ficha) */}
+                {sec.callout && (sec.callout.title || sec.callout.text) && (
+                  <div style={{
+                    background: '#E6F4F3',
+                    borderRadius: '14px',
+                    padding: '14px 16px',
+                    border: '1px solid #C2E5E2',
+                    marginTop: '2px'
+                  }}>
+                    {sec.callout.title && (
+                      <div style={{
+                        fontSize: '14px',
+                        fontWeight: '900',
+                        color: '#136F78',
+                        marginBottom: '4px'
+                      }}>
+                        {sec.callout.title}
+                      </div>
+                    )}
+                    {sec.callout.text && (
+                      <div style={{
+                        fontSize: '13px',
+                        lineHeight: 1.5,
+                        color: '#1e293b'
+                      }}>
+                        {sec.callout.text}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Pie oficial de la ficha */}
+          <div style={{
+            textAlign: 'center',
+            fontSize: '11.5px',
+            fontWeight: '800',
+            letterSpacing: '0.06em',
+            color: '#475569',
+            paddingTop: '4px',
+            textTransform: 'uppercase'
+          }}>
+            {workout.timerSettings?.footerNote || 'IRON PROGRAM · LEE → ENTRENA → DESCANSA'}
+          </div>
+
+          {/* Botón finalizar sesión */}
+          <button
+            type="button"
+            onClick={() => {
+              setHasCompletedWorkout(true);
+              celebrateCompletion();
+              openStoryModal({
+                title: workout.title,
+                type: workout.type,
+                duration: workout.duration,
+                zone: workout.zone,
+                score: '100% Completado'
+              });
+            }}
+            className="btn-primary"
+            style={{
+              width: '100%',
+              padding: '14px',
+              fontSize: '13.5px',
+              fontWeight: '900',
+              borderRadius: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px'
+            }}
+          >
+            <Award size={18} />
+            <span>¡Finalizar Sesión Completa! 💥</span>
+          </button>
+        </div>
+      ) : (
+        <>
       {/* Routine Title Card */}
       <div style={{
         background: 'linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-secondary) 100%)',
@@ -355,11 +621,11 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
             {workout.type || 'GIMNASIO'}
           </span>
           <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600' }}>
-            {sections.length} Grupos de Ejercicios
+            {workout?.viewMode === 'classic' ? 'WOD Clásico' : `${sections.length} Grupos de Ejercicios`}
           </span>
         </div>
 
-        <h1 style={{ fontSize: '20px', fontWeight: '900', color: '#ffffff', lineHeight: 1.25 }}>
+        <h1 style={{ fontSize: '20px', fontWeight: '900', color: 'var(--text-primary)', lineHeight: 1.25 }}>
           {workout.title}
         </h1>
 
@@ -377,16 +643,175 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
         />
       )}
 
-      {/* Group Stepper Tabs */}
-      <div style={{
-        display: 'flex',
-        gap: '6px',
-        overflowX: 'auto',
-        padding: '2px 0',
-        scrollbarWidth: 'none'
-      }}>
+      {/* Condicional según Modo de Vista: Clásica vs Estructurada */}
+      {workout?.viewMode === 'classic' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} className="animate-fade-in">
+          {/* Pizarra Virtual con el texto tal cual */}
+          <div style={{
+            background: 'linear-gradient(145deg, #161520 0%, #1e1b2e 100%)',
+            border: '1.5px solid rgba(56, 189, 248, 0.3)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '18px 20px',
+            boxShadow: '0 10px 30px -10px rgba(0, 0, 0, 0.5)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', paddingBottom: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '8px',
+                  background: 'rgba(56, 189, 248, 0.15)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#38bdf8'
+                }}>
+                  <FileText size={18} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: '13.5px', fontWeight: '800', color: '#ffffff', margin: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Pizarra de Programación
+                  </h3>
+                  <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                    Texto original programado por el Coach
+                  </span>
+                </div>
+              </div>
+
+              {isCoachOrAdmin && (
+                <button
+                  type="button"
+                  onClick={handleCopyClassic}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    background: copiedClassic ? 'rgba(34, 197, 94, 0.18)' : 'rgba(255, 255, 255, 0.05)',
+                    border: `1px solid ${copiedClassic ? '#22c55e' : 'var(--border-subtle)'}`,
+                    color: copiedClassic ? '#22c55e' : 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-xs)',
+                    padding: '6px 10px',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  {copiedClassic ? <CheckCheck size={13} /> : <Copy size={13} />}
+                  <span>{copiedClassic ? '¡Copiado!' : 'Copiar'}</span>
+                </button>
+              )}
+            </div>
+
+            {/* Texto Formateado preservando saltos de línea y viñetas */}
+            <div style={{
+              background: 'rgba(0, 0, 0, 0.4)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '16px',
+              border: '1px solid rgba(255, 255, 255, 0.06)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+              fontSize: '13.5px',
+              lineHeight: '1.65',
+              color: '#f8fafc',
+              letterSpacing: '0.02em'
+            }}>
+              {workout.classicContent || workout.description || 'No hay contenido disponible para este WOD.'}
+            </div>
+
+            {/* Acción de Completar WOD Clásico */}
+            <button
+              type="button"
+              onClick={() => {
+                celebrateCompletion();
+                setHasCompletedWorkout(true);
+              }}
+              className="btn-primary"
+              style={{
+                width: '100%',
+                padding: '13px',
+                fontSize: '13px',
+                borderRadius: 'var(--radius-sm)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                marginTop: '4px'
+              }}
+            >
+              <Check size={16} />
+              <span>¡Marcar Sesión como Completada!</span>
+            </button>
+          </div>
+
+          {/* Cronómetro Interactivo Integrado para la Sesión */}
+          {workout.timerSettings?.enabled && (
+            <div style={{
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-lg)',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px'
+            }}>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <TimerIcon size={17} color="#38bdf8" />
+                  <span style={{ fontSize: '12.5px', fontWeight: '800', color: '#ffffff', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Cronómetro Asociado al WOD
+                  </span>
+                </div>
+                <span style={{
+                  fontSize: '10.5px',
+                  fontWeight: '800',
+                  padding: '2px 8px',
+                  borderRadius: 'var(--radius-full)',
+                  background: 'rgba(56, 189, 248, 0.15)',
+                  color: '#38bdf8',
+                  border: '1px solid rgba(56, 189, 248, 0.3)'
+                }}>
+                  {workout.timerSettings.type?.toUpperCase()}
+                </span>
+              </div>
+              <BoxTimer initialPreset={workout.timerSettings} />
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Group Stepper Tabs */}
+          <div style={{
+            display: 'flex',
+            gap: '6px',
+            overflowX: 'auto',
+            padding: '2px 0',
+            scrollbarWidth: 'none'
+          }}>
         {sections.map((sec, idx) => {
           const isActive = activeGroupIndex === idx;
+          const bType = sec?.groupTimer?.type || 'rest';
+          const shortTimerTag =
+            bType === 'none'
+              ? null
+              : bType === 'fortime'
+              ? `FOR TIME ${sec.groupTimer?.minutes || 15}'`
+              : bType === 'amrap'
+              ? `AMRAP ${sec.groupTimer?.minutes || 12}'`
+              : bType === 'emom'
+              ? `EMOM ${sec.groupTimer?.minutes || 12}'`
+              : bType === 'tabata'
+              ? 'TABATA'
+              : `${sec.groupTimer?.seconds || 60}s`;
+
           return (
             <button
               key={idx}
@@ -401,155 +826,224 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
                 color: isActive ? '#ffffff' : 'var(--text-secondary)',
                 border: isActive ? '1px solid transparent' : '1px solid var(--border-subtle)',
                 boxShadow: isActive ? 'var(--brand-gradient-glow)' : 'none',
-                transition: 'all var(--transition-fast)'
+                transition: 'all var(--transition-fast)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
               }}
             >
-              G{idx + 1}: {sec.name.split(':')[0].replace(/GRUPO\s*\d+/i, '').trim() || `Bloque ${idx + 1}`}
+              <span>G{idx + 1}: {sec.name.split(':')[0].replace(/GRUPO\s*\d+/i, '').trim() || `Bloque ${idx + 1}`}</span>
+              {shortTimerTag && (
+                <span style={{
+                  fontSize: '10px',
+                  fontWeight: '900',
+                  padding: '2px 6px',
+                  borderRadius: '999px',
+                  background: isActive ? 'rgba(255,255,255,0.22)' : 'rgba(2, 132, 199, 0.12)',
+                  color: isActive ? '#ffffff' : '#0284c7'
+                }}>
+                  ⏱️ {shortTimerTag}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* Preconfigured Group Timer Widget */}
-      <div style={{
-        background: 'radial-gradient(circle at 50% 0%, #201735 0%, #12121a 90%)',
-        borderRadius: 'var(--radius-md)',
-        border: '1.5px solid var(--border-highlight)',
-        padding: '16px 18px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-        boxShadow: isTimerRunning ? '0 0 24px rgba(255, 45, 120, 0.25)' : 'var(--shadow-sm)'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <TimerIcon size={16} color="var(--brand-pink)" />
-            <span style={{ fontSize: '11.5px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--brand-pink)' }}>
-              {currentSection?.name || `GRUPO ${activeGroupIndex + 1}`}
-            </span>
-          </div>
+      {/* Cronómetro Propio del Bloque Activo (FOR TIME / AMRAP / EMOM / TABATA / DESCANSO) */}
+      {(() => {
+        const blockTimerType = currentSection?.groupTimer?.type || 'rest';
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {totalRounds > 1 && (
-              <span style={{
-                fontSize: '11px',
-                fontWeight: '900',
-                background: 'rgba(255, 45, 120, 0.18)',
-                color: 'var(--brand-pink)',
-                padding: '3px 8px',
-                borderRadius: 'var(--radius-full)',
-                border: '1px solid rgba(255, 45, 120, 0.35)',
-                letterSpacing: '0.04em'
-              }}>
-                RONDA {currentRound} / {totalRounds}
-              </span>
-            )}
+        if (blockTimerType === 'none') {
+          return null;
+        }
 
-            <button
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              style={{ color: soundEnabled ? 'var(--brand-pink)' : 'var(--text-muted)', display: 'flex', alignItems: 'center' }}
-            >
-              {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            </button>
-          </div>
-        </div>
-
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          background: 'rgba(0, 0, 0, 0.4)',
-          borderRadius: 'var(--radius-sm)',
-          padding: '10px 16px',
-          border: '1px solid rgba(255, 255, 255, 0.08)'
-        }}>
-          <div>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', display: 'block' }}>
-              {currentSection?.groupTimer?.label || 'Intervalo / Descanso'}
-            </span>
+        if (['fortime', 'amrap', 'emom', 'tabata'].includes(blockTimerType)) {
+          return (
             <div style={{
-              fontSize: '32px',
-              fontWeight: '900',
-              fontFamily: 'monospace, var(--font-heading)',
-              color: timerSeconds === 0 ? 'var(--brand-pink)' : '#ffffff',
-              letterSpacing: '0.04em'
+              background: 'var(--bg-secondary)',
+              border: '1.5px solid rgba(2, 132, 199, 0.3)',
+              borderRadius: 'var(--radius-lg)',
+              padding: '14px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px'
             }}>
-              {formatTimer(timerSeconds)}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '8px'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <TimerIcon size={16} color="#0284c7" />
+                  <span style={{ fontSize: '12px', fontWeight: '900', color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Cronómetro de {currentSection?.name || `Bloque ${activeGroupIndex + 1}`}
+                  </span>
+                </div>
+                <span style={{
+                  fontSize: '10.5px',
+                  fontWeight: '800',
+                  padding: '2px 9px',
+                  borderRadius: 'var(--radius-full)',
+                  background: 'rgba(2, 132, 199, 0.12)',
+                  color: '#0284c7',
+                  border: '1px solid rgba(2, 132, 199, 0.3)'
+                }}>
+                  {currentSection?.groupTimer?.label || blockTimerType.toUpperCase()}
+                </span>
+              </div>
+              <BoxTimer
+                key={`block_wod_timer_${activeGroupIndex}_${blockTimerType}_${currentSection?.groupTimer?.minutes || 15}`}
+                initialPreset={currentSection?.groupTimer}
+              />
+            </div>
+          );
+        }
+
+        return (
+          <div style={{
+            background: 'radial-gradient(circle at 50% 0%, #201735 0%, #12121a 90%)',
+            borderRadius: 'var(--radius-md)',
+            border: '1.5px solid var(--border-highlight)',
+            padding: '16px 18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            boxShadow: isTimerRunning ? '0 0 24px rgba(255, 45, 120, 0.25)' : 'var(--shadow-sm)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <TimerIcon size={16} color="var(--brand-pink)" />
+                <span style={{ fontSize: '11.5px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--brand-pink)' }}>
+                  {currentSection?.name || `GRUPO ${activeGroupIndex + 1}`}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {totalRounds > 1 && (
+                  <span style={{
+                    fontSize: '11px',
+                    fontWeight: '900',
+                    background: 'rgba(255, 45, 120, 0.18)',
+                    color: 'var(--brand-pink)',
+                    padding: '3px 8px',
+                    borderRadius: 'var(--radius-full)',
+                    border: '1px solid rgba(255, 45, 120, 0.35)',
+                    letterSpacing: '0.04em'
+                  }}>
+                    RONDA {currentRound} / {totalRounds}
+                  </span>
+                )}
+
+                <button
+                  onClick={() => setSoundEnabled(!soundEnabled)}
+                  style={{ color: soundEnabled ? 'var(--brand-pink)' : 'var(--text-muted)', display: 'flex', alignItems: 'center' }}
+                >
+                  {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              background: 'rgba(0, 0, 0, 0.4)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '10px 16px',
+              border: '1px solid rgba(255, 255, 255, 0.08)'
+            }}>
+              <div>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', display: 'block' }}>
+                  {currentSection?.groupTimer?.label || 'Descanso entre series'}
+                </span>
+                <div style={{
+                  fontSize: '32px',
+                  fontWeight: '900',
+                  fontFamily: 'monospace, var(--font-heading)',
+                  color: timerSeconds === 0 ? 'var(--brand-pink)' : '#ffffff',
+                  letterSpacing: '0.04em'
+                }}>
+                  {formatTimer(timerSeconds)}
+                </div>
+              </div>
+
+              {/* Timer Controls */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {totalRounds > 1 && (
+                  <button
+                    onClick={handleNextRoundManually}
+                    title="Pasar a la siguiente ronda"
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 'var(--radius-xs)',
+                      background: 'var(--bg-surface)',
+                      color: 'var(--brand-lilac-light)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '11px',
+                      fontWeight: '800',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    +1 Ronda
+                  </button>
+                )}
+
+                <button
+                  onClick={resetCurrentTimer}
+                  title="Reiniciar cronómetro del bloque"
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '50%',
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-secondary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '1px solid var(--border-subtle)'
+                  }}
+                >
+                  <RotateCcw size={16} />
+                </button>
+
+                <button
+                  onClick={() => setIsTimerRunning(!isTimerRunning)}
+                  style={{
+                    padding: '10px 20px',
+                    borderRadius: 'var(--radius-full)',
+                    background: isTimerRunning ? 'var(--bg-surface-elevated)' : 'var(--brand-gradient)',
+                    border: isTimerRunning ? '1px solid var(--brand-purple)' : 'none',
+                    color: isTimerRunning ? 'var(--brand-purple)' : '#ffffff',
+                    fontWeight: '800',
+                    fontSize: '13px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    boxShadow: isTimerRunning ? 'none' : 'var(--brand-gradient-glow)'
+                  }}
+                >
+                  {isTimerRunning ? (
+                    <>
+                      <Pause size={16} />
+                      <span>Pausar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play size={16} fill="currentColor" />
+                      <span>Iniciar</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
-
-          {/* Timer Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {totalRounds > 1 && (
-              <button
-                onClick={handleNextRoundManually}
-                title="Pasar a la siguiente ronda"
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-xs)',
-                  background: 'var(--bg-surface)',
-                  color: 'var(--brand-lilac-light)',
-                  border: '1px solid var(--border-subtle)',
-                  fontSize: '11px',
-                  fontWeight: '800',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-              >
-                +1 Ronda
-              </button>
-            )}
-
-            <button
-              onClick={resetCurrentTimer}
-              title="Reiniciar cronómetro del grupo"
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                background: 'var(--bg-surface)',
-                color: 'var(--text-secondary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                border: '1px solid var(--border-subtle)'
-              }}
-            >
-              <RotateCcw size={16} />
-            </button>
-
-            <button
-              onClick={() => setIsTimerRunning(!isTimerRunning)}
-              style={{
-                padding: '10px 20px',
-                borderRadius: 'var(--radius-full)',
-                background: isTimerRunning ? 'var(--bg-surface-elevated)' : 'var(--brand-gradient)',
-                border: isTimerRunning ? '1px solid var(--brand-pink)' : 'none',
-                color: '#ffffff',
-                fontWeight: '800',
-                fontSize: '13px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                boxShadow: isTimerRunning ? 'none' : 'var(--brand-gradient-glow)'
-              }}
-            >
-              {isTimerRunning ? (
-                <>
-                  <Pause size={16} />
-                  <span>Pausar</span>
-                </>
-              ) : (
-                <>
-                  <Play size={16} fill="currentColor" />
-                  <span>Iniciar</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Active Section Exercises */}
       <div style={{
@@ -571,7 +1065,7 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
             <span style={{ fontSize: '10.5px', fontWeight: '800', color: 'var(--brand-lilac-light)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block' }}>
               GRUPO {activeGroupIndex + 1} DE {sections.length}
             </span>
-            <h3 style={{ fontSize: '15px', fontWeight: '900', color: '#ffffff', marginTop: '2px' }}>
+            <h3 style={{ fontSize: '15px', fontWeight: '900', color: 'var(--text-primary)', marginTop: '2px' }}>
               {currentSection?.name}
             </h3>
           </div>
@@ -629,7 +1123,7 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
                   <span style={{
                     fontSize: '14px',
                     fontWeight: '700',
-                    color: isChecked ? 'var(--text-secondary)' : '#ffffff',
+                    color: isChecked ? 'var(--text-muted)' : 'var(--text-primary)',
                     textDecoration: isChecked ? 'line-through' : 'none'
                   }}>
                     {exercise.name}
@@ -747,8 +1241,8 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
 
                               return (
                                 <div key={pct} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', flexWrap: 'wrap' }}>
-                                  <span style={{ fontWeight: '800', color: '#ffffff' }}>
-                                    <strong style={{ color: 'var(--brand-lilac-light)' }}>{pct}%:</strong> {roundedOrig} kg
+                                  <span style={{ fontWeight: '800', color: 'var(--text-primary)' }}>
+                                    <strong style={{ color: 'var(--brand-purple)' }}>{pct}%:</strong> {roundedOrig} kg
                                   </span>
 
                                   {hasDiscount && (
@@ -838,6 +1332,10 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
           <TimerIcon size={15} />
           <span>Abrir Cronómetro WOD Pantalla Completa</span>
         </button>
+      )}
+        </>
+      )}
+        </>
       )}
     </div>
   );

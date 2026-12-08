@@ -1,8 +1,13 @@
 import * as pdfjsLib from 'pdfjs-dist';
-
 import { safeLogger } from './validators.js';
 
-// Configure worker locally for Vite and modern browser environments without third-party CDN dependencies
+// Límites de seguridad anti-DoS aprobados por CyberGuard
+const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_PDF_PAGES = 15;
+const MAX_TEXT_ITEMS_PER_PAGE = 5000;
+const MAX_EXTRACTED_CHARS = 150000;
+
+// Worker local para Vite sin dependencias CDN externas (preserva la CSP de vercel.json)
 if (typeof window !== 'undefined' && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
   try {
     pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -15,67 +20,150 @@ if (typeof window !== 'undefined' && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
 }
 
 /**
- * Extracts formatted plain text from an uploaded .pdf file
- * Preserves line breaks based on coordinate changes and EOL flags
- * @param {File} file 
+ * Valida la firma mágica %PDF- en los primeros bytes del archivo
+ */
+function hasValidPdfMagicHeader(uint8) {
+  if (!uint8 || uint8.length < 5) return false;
+  // Permite un pequeño offset por si el PDF trae BOM o espacios iniciales (máx 16 bytes)
+  const limit = Math.min(uint8.length - 5, 16);
+  for (let i = 0; i <= limit; i++) {
+    if (
+      uint8[i] === 0x25 && // %
+      uint8[i + 1] === 0x50 && // P
+      uint8[i + 2] === 0x44 && // D
+      uint8[i + 3] === 0x46 && // F
+      uint8[i + 4] === 0x2d // -
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extrae texto plano limpio de un archivo .pdf preservando el orden visual
+ * (arriba→abajo, izquierda→derecha) y alineando badges numéricos izquierdos (1, 2, 3, 4)
+ * con la primera línea de su tarjeta.
+ * @param {File} file
  * @returns {Promise<string>}
  */
 export async function extractTextFromPdf(file) {
+  if (!file) {
+    throw new Error('No se ha seleccionado ningún archivo PDF.');
+  }
+  if (file.size > MAX_PDF_SIZE_BYTES) {
+    throw new Error('El archivo PDF supera el límite máximo permitido de 10 MB.');
+  }
+
+  let doc = null;
   try {
     const arrayBuffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+
+    if (!hasValidPdfMagicHeader(bytes)) {
+      throw new Error('El archivo no tiene una cabecera PDF válida (%PDF-).');
+    }
+
     const loadingTask = pdfjsLib.getDocument({
-      data: new Uint8Array(arrayBuffer),
+      data: bytes,
       useWorkerFetch: false,
       isEvalSupported: false,
+      enableXfa: false,
       useSystemFonts: true
     });
-    
-    const doc = await loadingTask.promise;
+
+    doc = await loadingTask.promise;
+    const totalPages = Math.min(doc.numPages || 0, MAX_PDF_PAGES);
     let fullText = '';
-    
-    for (let i = 1; i <= doc.numPages; i++) {
+
+    for (let i = 1; i <= totalPages; i++) {
       const page = await doc.getPage(i);
+      const viewport = page.getViewport({ scale: 1 });
+      const pageWidth = viewport?.width || 600;
       const textContent = await page.getTextContent();
-      let lastY = null;
-      let pageText = '';
-      
-      // Ordenar elementos visualmente de arriba a abajo (Y descendente) y de izquierda a derecha (X ascendente)
-      const items = (textContent.items || []).filter(item => item && typeof item.str === 'string');
-      items.sort((a, b) => {
-        const yA = a.transform ? a.transform[5] : 0;
-        const yB = b.transform ? b.transform[5] : 0;
-        if (Math.abs(yA - yB) <= 4) {
-          const xA = a.transform ? a.transform[4] : 0;
-          const xB = b.transform ? b.transform[4] : 0;
-          return xA - xB;
+
+      const rawItems = (textContent.items || [])
+        .filter(item => item && typeof item.str === 'string' && item.str.trim().length > 0)
+        .slice(0, MAX_TEXT_ITEMS_PER_PAGE)
+        .map(item => ({
+          str: item.str,
+          x: item.transform ? item.transform[4] : 0,
+          y: item.transform ? item.transform[5] : 0,
+          hasEOL: Boolean(item.hasEOL)
+        }));
+
+      // Alinear badges numéricos aislados en el margen izquierdo (ej. [1], [2], [3], [4])
+      // con la primera línea de texto de su tarjeta si hay un leve desfase vertical (<= 14pt)
+      const badgeMaxX = pageWidth * 0.22;
+      for (const item of rawItems) {
+        const trimmed = item.str.trim();
+        if (/^[1-9]\d?$/.test(trimmed) && item.x <= badgeMaxX) {
+          let bestTopLineY = null;
+          for (const other of rawItems) {
+            if (other === item) continue;
+            if (other.x > item.x + 12) {
+              const dy = other.y - item.y;
+              if (dy >= -6 && dy <= 14) {
+                if (bestTopLineY === null || other.y > bestTopLineY) {
+                  bestTopLineY = other.y;
+                }
+              }
+            }
+          }
+          if (bestTopLineY !== null) {
+            item.y = bestTopLineY;
+          }
         }
-        return yB - yA;
+      }
+
+      // Ordenar visualmente de arriba a abajo (Y descendente) y de izquierda a derecha (X ascendente)
+      rawItems.sort((a, b) => {
+        if (Math.abs(a.y - b.y) <= 5) {
+          return a.x - b.x;
+        }
+        return b.y - a.y;
       });
 
-      for (const item of items) {
-        if (!item.str && item.str !== '') continue;
-        const currentY = item.transform ? Math.round(item.transform[5]) : null;
-        
-        // Detect line breaks when vertical position changes
-        if (lastY !== null && currentY !== null && Math.abs(currentY - lastY) > 5) {
+      let lastY = null;
+      let pageText = '';
+
+      for (const item of rawItems) {
+        const currentY = Math.round(item.y);
+
+        if (lastY !== null && Math.abs(currentY - lastY) > 5) {
           pageText += '\n';
         } else if (pageText.length > 0 && !pageText.endsWith('\n') && !pageText.endsWith(' ')) {
           pageText += ' ';
         }
-        
+
         pageText += item.str;
-        if (item.hasEOL) {
+        if (item.hasEOL && !pageText.endsWith('\n')) {
           pageText += '\n';
         }
         lastY = currentY;
       }
-      
-      fullText += pageText + '\n\n';
+
+      fullText += pageText.trim() + '\n\n';
+      if (fullText.length >= MAX_EXTRACTED_CHARS) {
+        fullText = fullText.slice(0, MAX_EXTRACTED_CHARS);
+        break;
+      }
     }
-    
+
     return fullText.trim();
   } catch (err) {
     safeLogger.error('Error extracting text from PDF:', err);
-    throw new Error('No se pudo leer el archivo PDF. Comprueba que no esté dañado o protegido.');
+    if (err?.message?.includes('cabecera PDF') || err?.message?.includes('10 MB')) {
+      throw err;
+    }
+    throw new Error('No se pudo leer el archivo PDF. Comprueba que no esté dañado o protegido con contraseña.');
+  } finally {
+    if (doc && typeof doc.destroy === 'function') {
+      try {
+        await doc.destroy();
+      } catch {
+        // Ignorar fallo en limpieza de recursos PDF
+      }
+    }
   }
 }

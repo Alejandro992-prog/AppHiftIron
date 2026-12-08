@@ -47,6 +47,20 @@ export default function RoutineCard({ workout, onSelect }) {
             {workout.type || 'GIMNASIO'}
           </span>
 
+          {workout.viewMode === 'classic' && (
+            <span style={{
+              fontSize: '9.5px',
+              fontWeight: '800',
+              padding: '1px 6px',
+              borderRadius: 'var(--radius-xs)',
+              background: 'rgba(56, 189, 248, 0.15)',
+              color: '#38bdf8',
+              border: '1px solid rgba(56, 189, 248, 0.3)'
+            }}>
+              📋 WOD Clásico
+            </span>
+          )}
+
           {assignedDay && (
             <span style={{ fontSize: '10.5px', color: 'var(--brand-lilac-light)', fontWeight: '700' }}>
               • {assignedDay}
@@ -63,18 +77,22 @@ export default function RoutineCard({ workout, onSelect }) {
         <h3 style={{
           fontSize: '15px',
           fontWeight: '800',
-          color: '#ffffff',
+          color: 'var(--text-primary)',
           lineHeight: 1.3
         }}>
           {workout.title}
         </h3>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--text-muted)', fontSize: '11px', fontWeight: '600', marginTop: '2px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--text-muted)', fontSize: '11px', fontWeight: '600', marginTop: '2px', flexWrap: 'wrap' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
             <Clock size={11} /> {workout.duration}
           </span>
           <span>•</span>
-          <span>{workout.sections?.length || 0} grupos de ejercicios</span>
+          <span>
+            {workout.viewMode === 'classic'
+              ? (workout.timerSettings?.enabled ? `WOD + Crono (${(workout.timerSettings?.type || '').toUpperCase()})` : 'Pizarra libre')
+              : `${workout.sections?.length || 0} grupos de ejercicios`}
+          </span>
         </div>
       </div>
 

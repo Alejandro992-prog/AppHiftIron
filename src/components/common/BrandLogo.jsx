@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
+import defaultLogo from '../../assets/logo.png';
+import corporateLogoImg from '../../assets/corporate_logo.png';
 
 export default function BrandLogo({ 
   size = 'md', 
   layout = 'horizontal', 
   showTagline = true, 
   customLogoUrl = null,
-  _variant = 'badge' // 'badge' (image) | 'vector'
+  variant = 'badge',
+  _variant = 'badge' // 'badge' (image) | 'vector' | 'corporate'
 }) {
   const [imageError, setImageError] = useState(false);
+  const activeVariant = variant !== 'badge' ? variant : _variant;
 
   // Dimension definitions
   const dimensions = {
@@ -17,7 +21,32 @@ export default function BrandLogo({
   };
 
   const currentDim = dimensions[size] || dimensions.md;
-  const logoSrc = customLogoUrl || '/logo.png';
+  const logoSrc = customLogoUrl || defaultLogo;
+
+  if (activeVariant === 'corporate') {
+    return (
+      <div style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '6px 12px',
+        borderRadius: '12px',
+        background: '#ffffff',
+        boxShadow: '0 4px 20px -2px rgba(109, 40, 217, 0.25)',
+        userSelect: 'none'
+      }}>
+        <img 
+          src={corporateLogoImg} 
+          alt="Iron Program - Programación de Competidores" 
+          style={{ 
+            height: size === 'lg' ? '64px' : size === 'sm' ? '32px' : '44px',
+            width: 'auto',
+            objectFit: 'contain'
+          }} 
+        />
+      </div>
+    );
+  }
 
   return (
     <div style={{
@@ -38,15 +67,15 @@ export default function BrandLogo({
         borderRadius: size === 'lg' ? '14px' : '10px',
         background: '#ffffff',
         padding: '3px',
-        border: '1.5px solid rgba(255, 45, 120, 0.45)',
-        boxShadow: '0 4px 16px -2px rgba(255, 45, 120, 0.3), 0 2px 8px rgba(168, 85, 247, 0.25)',
+        border: '1.5px solid rgba(88, 50, 230, 0.45)',
+        boxShadow: '0 4px 14px -2px rgba(88, 50, 230, 0.25)',
         flexShrink: 0,
         overflow: 'hidden'
       }}>
         {!imageError ? (
           <img 
             src={logoSrc} 
-            alt="HIFT Iron Box" 
+            alt="Iron Program - Programación de Competidores" 
             onError={() => setImageError(true)}
             style={{ 
               width: '100%', 
@@ -55,13 +84,12 @@ export default function BrandLogo({
             }} 
           />
         ) : (
-          /* SVG Hexagon Fallback Matching Official Logo */
+          /* SVG Hexagon & Bars Fallback Matching Official Logo */
           <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%' }}>
-            <polygon points="50,6 92,28 92,72 50,94 8,72 8,28" fill="#ffffff" stroke="#121216" strokeWidth="6" />
-            <circle cx="50" cy="22" r="6" fill="#121216" />
-            <text x="50" y="44" textAnchor="middle" fontSize="6.5" fontWeight="800" fill="#121216" letterSpacing="0.05em">HIFT</text>
-            <text x="50" y="60" textAnchor="middle" fontSize="13" fontWeight="900" fill="#121216">IRON BOX</text>
-            <rect x="35" y="74" width="30" height="3" fill="#121216" rx="1.5" />
+            <polygon points="35,16 45,21 45,31 35,36 25,31 25,21" fill="#5832E6" />
+            <rect x="23" y="42" width="12" height="42" rx="6" fill="#5832E6" transform="rotate(-30 29 63)" />
+            <rect x="42" y="24" width="12" height="60" rx="6" fill="#5832E6" transform="rotate(-30 48 54)" />
+            <rect x="61" y="24" width="12" height="38" rx="6" fill="#5832E6" transform="rotate(-30 67 43)" />
           </svg>
         )}
       </div>
@@ -80,31 +108,30 @@ export default function BrandLogo({
             lineHeight: 1.1,
             letterSpacing: '0.02em',
             textTransform: 'uppercase',
-            color: '#ffffff',
+            color: 'var(--text-primary)',
             display: 'flex',
             alignItems: 'baseline',
             gap: '5px'
           }}>
-            <span>HIFT</span>
+            <span>IRON</span>
             <span style={{
-              background: 'linear-gradient(135deg, #ff2d78, #c084fc)',
+              background: 'linear-gradient(135deg, #5832e6, #7c3aed)',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               fontWeight: '900'
-            }}>IRON</span>
-            <span style={{ fontSize: '0.9em', opacity: 0.95 }}>BOX</span>
+            }}>PROGRAM</span>
           </div>
           {showTagline && (
             <div style={{
               fontSize: currentDim.subtitle,
-              fontWeight: '700',
-              letterSpacing: '0.14em',
+              fontWeight: '800',
+              letterSpacing: '0.12em',
               textTransform: 'uppercase',
-              color: 'var(--brand-lilac-light)',
+              color: 'var(--brand-purple)',
               marginTop: '2px',
               opacity: 0.95
             }}>
-              High Intensity Functional Training
+              Programación de Competidores
             </div>
           )}
         </div>

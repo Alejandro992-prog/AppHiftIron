@@ -22,7 +22,7 @@ export default function Header({ onOpenPrivacy }) {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      background: 'rgba(13, 13, 20, 0.95)',
+      background: 'rgba(255, 255, 255, 0.96)',
       backdropFilter: 'blur(12px)',
       WebkitBackdropFilter: 'blur(12px)',
       borderBottom: '1px solid var(--border-subtle)',
@@ -45,12 +45,12 @@ export default function Header({ onOpenPrivacy }) {
               padding: '2px 8px',
               borderRadius: 'var(--radius-full)',
               background: activeZone === 'competitors' 
-                ? 'rgba(255, 45, 120, 0.15)' 
-                : 'rgba(168, 85, 247, 0.15)',
+                ? 'var(--brand-purple-tint)' 
+                : 'rgba(124, 58, 237, 0.1)',
               border: activeZone === 'competitors' 
-                ? '1px solid rgba(255, 45, 120, 0.3)' 
-                : '1px solid rgba(168, 85, 247, 0.3)',
-              color: activeZone === 'competitors' ? 'var(--brand-pink)' : 'var(--brand-lilac-light)',
+                ? '1px solid var(--brand-purple-border)' 
+                : '1px solid rgba(124, 58, 237, 0.25)',
+              color: activeZone === 'competitors' ? 'var(--brand-purple)' : '#7c3aed',
               cursor: 'pointer'
             }}
           >
@@ -70,7 +70,7 @@ export default function Header({ onOpenPrivacy }) {
             gap: '6px',
             padding: '4px 8px 4px 4px',
             borderRadius: 'var(--radius-full)',
-            background: 'var(--bg-surface)',
+            background: 'var(--bg-secondary)',
             border: '1px solid var(--border-subtle)',
             cursor: 'pointer'
           }}
@@ -79,7 +79,7 @@ export default function Header({ onOpenPrivacy }) {
             width: '26px',
             height: '26px',
             borderRadius: '50%',
-            background: isAdmin ? 'var(--brand-gradient)' : 'linear-gradient(135deg, #a855f7, #ff2d78)',
+            background: isAdmin ? 'var(--brand-gradient)' : 'linear-gradient(135deg, #5832e6, #7c3aed)',
             color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
@@ -87,10 +87,10 @@ export default function Header({ onOpenPrivacy }) {
             fontSize: '11px',
             fontWeight: '900'
           }}>
-            {isAdmin ? <Shield size={13} /> : (currentUser?.avatar || 'A')}
+            {isAdmin ? <Shield size={13} color="#ffffff" /> : (currentUser?.avatar || 'A')}
           </div>
 
-          <span style={{ fontSize: '11px', fontWeight: '700', color: '#ffffff', maxWidth: '80px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: '11.5px', fontWeight: '700', color: 'var(--text-primary)', maxWidth: '80px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {currentUser?.name?.split(' ')[0]}
           </span>
         </div>

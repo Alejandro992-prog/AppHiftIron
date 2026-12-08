@@ -6,6 +6,8 @@ import BottomNav from './components/layout/BottomNav';
 import RoutineDetail from './components/athlete/RoutineDetail';
 import BoxTimer from './components/timer/BoxTimer';
 import AdminPanel from './components/admin/AdminPanel';
+import CoachWebPortal from './components/admin/CoachWebPortal';
+import CoachWebLogin from './components/admin/CoachWebLogin';
 import LoginScreen from './components/auth/LoginScreen';
 import ZoneSelectorDashboard from './modules/dashboard/ZoneSelectorDashboard';
 import CompetitorsView from './modules/competitors/CompetitorsView';
@@ -16,7 +18,8 @@ import InstagramStoryModal from './components/social/InstagramStoryModal';
 import ReadinessCheckinModal from './components/readiness/ReadinessCheckinModal';
 import PrivacyAndDataModal from './components/privacy/PrivacyAndDataModal';
 import BrandLogo from './components/common/BrandLogo';
-import { Sparkles } from 'lucide-react';
+import { detectCoachWebPortal } from './utils/portalMode';
+import { Sparkles, Monitor } from 'lucide-react';
 
 function MainApp() {
   const { 
@@ -50,6 +53,63 @@ function MainApp() {
   const [timerPreset, setTimerPreset] = useState(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
+
+  // Detectar si se accede al Portal Web Exclusivo del Coach (por dominio, ruta /coach o navegador web PC)
+  const [isCoachWebMode] = useState(() => detectCoachWebPortal());
+  const [isMobileSimulatorOpen, setIsMobileSimulatorOpen] = useState(false);
+  const [isPrivacyBlurActive, setIsPrivacyBlurActive] = useState(false);
+
+  const isAthleteMobileProtected = !isAdmin || isImpersonatingAthlete;
+
+  // Escudo Anti-Capturas y Anti-Copia en la App Móvil del Alumno
+  useEffect(() => {
+    if (!isAthleteMobileProtected) {
+      setIsPrivacyBlurActive(false);
+      return;
+    }
+
+    const handleVisibilityChange = () => {
+      setIsPrivacyBlurActive(document.visibilityState === 'hidden');
+    };
+
+    const handleKeyDown = (e) => {
+      if (
+        e.key === 'PrintScreen' ||
+        ((e.ctrlKey || e.metaKey) && ['p', 's', 'c', 'u'].includes(e.key?.toLowerCase()))
+      ) {
+        const tag = document.activeElement?.tagName?.toLowerCase();
+        if (tag !== 'input' && tag !== 'textarea') {
+          e.preventDefault();
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText('').catch(() => {});
+          }
+        }
+      }
+    };
+
+    const preventClipboard = (e) => {
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag !== 'input' && tag !== 'textarea') {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyDown);
+    document.addEventListener('copy', preventClipboard);
+    document.addEventListener('cut', preventClipboard);
+    document.addEventListener('contextmenu', preventClipboard);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyDown);
+      document.removeEventListener('copy', preventClipboard);
+      document.removeEventListener('cut', preventClipboard);
+      document.removeEventListener('contextmenu', preventClipboard);
+    };
+  }, [isAthleteMobileProtected]);
 
   // Limpiar cualquier parámetro residual de consulta en la URL por privacidad
   useEffect(() => {
@@ -129,12 +189,48 @@ function MainApp() {
 
   // Si el usuario llega desde un enlace de recuperación de contraseña de Supabase
   if (isRecoveryMode) {
-    return <LoginScreen initialView="reset_password" />;
+    return isCoachWebMode ? (
+      <CoachWebLogin initialView="reset_password" />
+    ) : (
+      <LoginScreen initialView="reset_password" />
+    );
   }
 
-  // If not logged in, show the clean Login Screen where users enter email/user & password
+  // If not logged in, show the Login Screen (Web Desktop Login if in Coach Web Portal)
   if (!isAuthenticated) {
-    return <LoginScreen />;
+    return isCoachWebMode ? <CoachWebLogin /> : <LoginScreen />;
+  }
+
+  // Si estamos en el Portal Web de Escritorio del Coach y no está activo el simulador móvil
+  if (isCoachWebMode && !isMobileSimulatorOpen) {
+    return (
+      <>
+        <CoachWebPortal
+          onSwitchToMobileSimulator={() => {
+            setActiveWorkoutDetail(null);
+            setActiveZone('dashboard');
+            setActiveTab('hub');
+            setIsMobileSimulatorOpen(true);
+          }}
+          onOpenPrivacy={() => setIsPrivacyModalOpen(true)}
+        />
+
+        {isPercentageCalcOpen && (
+          <PercentageCalculatorModal
+            isOpen={isPercentageCalcOpen}
+            onClose={closePercentageCalc}
+            initialData={percentageCalcPreset}
+          />
+        )}
+
+        {isPrivacyModalOpen && (
+          <PrivacyAndDataModal
+            isOpen={isPrivacyModalOpen}
+            onClose={() => setIsPrivacyModalOpen(false)}
+          />
+        )}
+      </>
+    );
   }
 
   const handleOpenTimerWithPreset = (preset) => {
@@ -157,7 +253,66 @@ function MainApp() {
 
   return (
     <div className="app-viewport-wrapper">
-      <div className="mobile-app-container">
+      <div className={`mobile-app-container ${isAthleteMobileProtected ? 'athlete-protected-screen' : ''}`}>
+        {isPrivacyBlurActive && isAthleteMobileProtected && (
+          <div style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999999,
+            background: '#0f172a',
+            color: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '12px',
+            padding: '24px',
+            textAlign: 'center'
+          }}>
+            <BrandLogo size="md" layout="vertical" />
+            <span style={{ fontSize: '14px', fontWeight: '800' }}>
+              🔒 Contenido Protegido — HIFT Iron Box
+            </span>
+          </div>
+        )}
+        {/* Return to Desktop Web Portal Banner when Coach is using the Mobile Simulator */}
+        {isCoachWebMode && isMobileSimulatorOpen && (
+          <div style={{
+            background: '#0f172a',
+            borderBottom: '1px solid #334155',
+            padding: '10px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            color: '#ffffff',
+            fontSize: '12px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '700' }}>
+              <Monitor size={15} color="#a78bfa" />
+              <span>Simulador App Alumno</span>
+            </div>
+            <button
+              onClick={() => {
+                if (isImpersonatingAthlete) {
+                  revertToCoach();
+                }
+                setIsMobileSimulatorOpen(false);
+              }}
+              style={{
+                background: 'var(--brand-gradient)',
+                color: '#ffffff',
+                borderRadius: 'var(--radius-full)',
+                padding: '5px 12px',
+                fontSize: '11px',
+                fontWeight: '800',
+                cursor: 'pointer'
+              }}
+            >
+              ← Volver al Panel Web PC
+            </button>
+          </div>
+        )}
+
         {/* Top Header with Brand and Zone Hub Switcher */}
         <Header onOpenPrivacy={() => {
           setIsPrivacyModalOpen(true);

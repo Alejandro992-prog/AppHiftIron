@@ -55,7 +55,7 @@ export default function ReadinessBanner({ onOpenCheckin }) {
               </span>
               <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--brand-pink)' }} />
             </div>
-            <h4 style={{ fontSize: '13.5px', fontWeight: '800', color: '#ffffff', margin: '2px 0 0 0' }}>
+            <h4 style={{ fontSize: '13.5px', fontWeight: '800', color: 'var(--text-primary)', margin: '2px 0 0 0' }}>
               ¿Cómo estás hoy? Haz tu test de recuperación
             </h4>
             <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: 0 }}>
@@ -184,7 +184,7 @@ export default function ReadinessBanner({ onOpenCheckin }) {
             )}
           </div>
 
-          <h4 style={{ fontSize: '13.5px', fontWeight: '800', color: '#ffffff', margin: '2px 0 0 0' }}>
+          <h4 style={{ fontSize: '13.5px', fontWeight: '800', color: 'var(--text-primary)', margin: '2px 0 0 0' }}>
             {headline}
           </h4>
 

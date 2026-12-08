@@ -9,7 +9,17 @@
 -- 1. EXTENSIONES
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- 2. TABLA: ATLETAS (VINCULADA A auth.users)
+-- 2. TABLA: GRUPOS DE ALUMNOS (Turnos, Niveles, Clases)
+CREATE TABLE IF NOT EXISTS public.groups (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name TEXT NOT NULL,
+    description TEXT,
+    color TEXT DEFAULT '#ff2d78',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.1 TABLA: ATLETAS (VINCULADA A auth.users)
 CREATE TABLE IF NOT EXISTS public.athletes (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     email TEXT UNIQUE NOT NULL,
@@ -23,6 +33,8 @@ CREATE TABLE IF NOT EXISTS public.athletes (
     phone TEXT,
     experience TEXT,
     injuries TEXT,
+    subscription_renewal_date DATE,
+    group_id UUID REFERENCES public.groups(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -40,6 +52,9 @@ CREATE TABLE IF NOT EXISTS public.workouts (
     level TEXT,
     description TEXT,
     sections JSONB NOT NULL DEFAULT '[]'::jsonb,
+    view_mode TEXT DEFAULT 'structured' CHECK (view_mode IN ('structured', 'classic')),
+    classic_content TEXT,
+    timer_settings JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -150,6 +165,11 @@ BEGIN
     RETURN FALSE;
   END IF;
 
+  -- 0b. Superadministrador maestro verificado por email en el JWT
+  IF lower(COALESCE(auth.jwt() ->> 'email', '')) = 'jx.pedrosa@gmail.com' THEN
+    RETURN TRUE;
+  END IF;
+
   -- 1. Solo confiar en app_metadata (gestionado exclusivamente en el servidor/dashboard de Supabase)
   IF (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin' THEN
     RETURN TRUE;
@@ -177,25 +197,29 @@ DROP FUNCTION IF EXISTS public.get_email_by_username(TEXT);
 CREATE OR REPLACE FUNCTION public.protect_athlete_role()
 RETURNS TRIGGER AS $$
 BEGIN
-  -- Si la llamada proviene de service_role (Edge Functions / Admin API) o admin, permitir
-  IF auth.role() = 'service_role' OR public.is_admin() THEN
+  -- Si la llamada proviene de postgres (Dashboard / SQL Editor), service_role (Edge Functions) o admin, permitir
+  IF current_user = 'postgres' OR auth.role() = 'service_role' OR public.is_admin() THEN
     RETURN NEW;
   END IF;
 
   -- Si es un usuario ordinario autenticado:
-  -- En UPDATE: no puede modificar id, email, rol, membresía ni zonas de acceso
+  -- En UPDATE: no puede modificar id, email, rol, membresía ni zonas de acceso ni fechas de cobro ni grupo
   IF TG_OP = 'UPDATE' THEN
-    NEW.id           := OLD.id;
-    NEW.email        := OLD.email;
-    NEW.role         := OLD.role;
-    NEW.membership   := OLD.membership;
-    NEW.access_zones := OLD.access_zones;
-    NEW.created_at   := OLD.created_at;
+    NEW.id                        := OLD.id;
+    NEW.email                     := OLD.email;
+    NEW.role                      := OLD.role;
+    NEW.membership                := OLD.membership;
+    NEW.access_zones              := OLD.access_zones;
+    NEW.subscription_renewal_date := OLD.subscription_renewal_date;
+    NEW.group_id                  := OLD.group_id;
+    NEW.created_at                := OLD.created_at;
   -- En INSERT: forzar rol 'athlete' y zona base 'traditional'
   ELSIF TG_OP = 'INSERT' THEN
-    NEW.role         := 'athlete';
-    NEW.access_zones := '["traditional"]'::jsonb;
-    NEW.membership   := 'Fitness & Musculación General';
+    NEW.role                      := 'athlete';
+    NEW.access_zones              := '["traditional"]'::jsonb;
+    NEW.membership                := 'Fitness & Musculación General';
+    NEW.subscription_renewal_date := NULL;
+    NEW.group_id                  := NULL;
   END IF;
 
   NEW.updated_at := NOW();
@@ -732,6 +756,438 @@ DO $$ BEGIN
 EXCEPTION WHEN OTHERS THEN
   NULL;
 END $$;
+
+-- ============================================================================
+-- 21. MÓDULO DE GESTIÓN DE TARIFAS Y MEMBRESÍAS (HIFT IRON BOX)
+-- ============================================================================
+
+DO $$ BEGIN
+    CREATE TYPE plan_billing_type AS ENUM ('sessions', 'time_based');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE membership_status AS ENUM ('active', 'expired', 'exhausted', 'cancelled', 'paused');
+EXCEPTION
+    WHEN duplicate_object THEN null;
+END $$;
+
+-- 21.1 TABLA: CATÁLOGO DE PLANES / TARIFAS (Configurable por el Coach)
+CREATE TABLE IF NOT EXISTS public.plans (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name TEXT NOT NULL,
+    description TEXT,
+    billing_type plan_billing_type NOT NULL DEFAULT 'time_based',
+    price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+    currency TEXT NOT NULL DEFAULT 'EUR',
+    duration_days INTEGER NOT NULL DEFAULT 30 CHECK (duration_days > 0),
+    session_limit INTEGER DEFAULT NULL CHECK (session_limit IS NULL OR session_limit > 0),
+    access_zones JSONB NOT NULL DEFAULT '["traditional"]'::jsonb,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 21.2 TABLA: SUSCRIPCIONES / ASIGNACIONES DE ATLETAS
+CREATE TABLE IF NOT EXISTS public.athlete_subscriptions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    athlete_id UUID NOT NULL REFERENCES public.athletes(id) ON DELETE CASCADE,
+    plan_id UUID NOT NULL REFERENCES public.plans(id) ON DELETE RESTRICT,
+    status membership_status NOT NULL DEFAULT 'active',
+    start_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    end_date DATE NOT NULL,
+    total_sessions INTEGER DEFAULT NULL,
+    remaining_sessions INTEGER DEFAULT NULL CHECK (remaining_sessions IS NULL OR remaining_sessions >= 0),
+    auto_renew BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 21.3 TABLA: AUDITORÍA DE USO Y CONSUMO DE SESIONES
+CREATE TABLE IF NOT EXISTS public.membership_session_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    subscription_id UUID NOT NULL REFERENCES public.athlete_subscriptions(id) ON DELETE CASCADE,
+    athlete_id UUID NOT NULL REFERENCES public.athletes(id) ON DELETE CASCADE,
+    reservation_id UUID REFERENCES public.reservations(id) ON DELETE SET NULL,
+    action TEXT NOT NULL, -- 'booking_deduction', 'refund_cancellation', 'manual_adjustment', 'checkin'
+    sessions_delta INTEGER NOT NULL, -- -1 para consumo, +1 para reembolso
+    balance_after INTEGER,
+    zone TEXT NOT NULL,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_athlete_subscriptions_lookup 
+    ON public.athlete_subscriptions(athlete_id, status, end_date);
+CREATE INDEX IF NOT EXISTS idx_plans_active 
+    ON public.plans(is_active);
+
+-- ============================================================================
+-- 22. FUNCIÓN PL/PGSQL: VALIDAR ACCESO Y CONSUMIR SESIÓN ATÓMICAMENTE
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.consume_membership_session(
+    p_athlete_id UUID,
+    p_required_zone TEXT,
+    p_reservation_id UUID DEFAULT NULL,
+    p_action TEXT DEFAULT 'booking_deduction'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, auth, pg_temp
+AS $$
+DECLARE
+    v_sub RECORD;
+    v_new_balance INTEGER;
+    v_caller_uid UUID;
+BEGIN
+    -- 0. Control de Acceso Estricto (Anti-IDOR / OWASP A01: Broken Access Control)
+    v_caller_uid := auth.uid();
+    
+    -- Si auth.uid() está presente (llamada RPC autenticada desde el cliente),
+    -- impedir que un atleta consuma o manipule sesiones de un tercero a menos que sea administrador
+    IF v_caller_uid IS NOT NULL AND v_caller_uid <> p_athlete_id AND NOT public.is_admin() THEN
+        RAISE EXCEPTION 'Acceso denegado: Violación de aislamiento de datos (IDOR)'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- Validar formato de zona admitida
+    IF p_required_zone NOT IN ('traditional', 'competitors', 'open_box') THEN
+        RETURN jsonb_build_object(
+            'allowed', FALSE,
+            'reason', 'INVALID_ZONE',
+            'message', 'Zona de entrenamiento especificada no es válida.'
+        );
+    END IF;
+
+    -- 1. Buscar suscripción activa con bloqueo de fila (FOR UPDATE)
+    SELECT s.*, p.billing_type, p.access_zones, p.name as plan_name
+    INTO v_sub
+    FROM public.athlete_subscriptions s
+    JOIN public.plans p ON p.id = s.plan_id
+    WHERE s.athlete_id = p_athlete_id
+      AND s.status = 'active'
+      AND s.start_date <= CURRENT_DATE
+      AND s.end_date >= CURRENT_DATE
+    ORDER BY s.end_date ASC
+    LIMIT 1
+    FOR UPDATE OF s;
+
+    -- 2. Validar existencia de membresía
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object(
+            'allowed', FALSE,
+            'reason', 'NO_ACTIVE_MEMBERSHIP',
+            'message', 'No tienes ninguna tarifa o membresía activa.'
+        );
+    END IF;
+
+    -- 3. Validar permisos de zona
+    IF NOT (v_sub.access_zones ? p_required_zone) THEN
+        RETURN jsonb_build_object(
+            'allowed', FALSE,
+            'reason', 'ZONE_RESTRICTED',
+            'message', 'Tu tarifa actual (' || v_sub.plan_name || ') no incluye acceso a la zona: ' || p_required_zone
+        );
+    END IF;
+
+    -- 4. Si la tarifa es por tiempo ilimitado, acceso garantizado sin descontar
+    IF v_sub.billing_type = 'time_based' THEN
+        RETURN jsonb_build_object(
+            'allowed', TRUE,
+            'billing_type', 'time_based',
+            'subscription_id', v_sub.id,
+            'message', 'Acceso ilimitado válido.'
+        );
+    END IF;
+
+    -- 5. Si es por sesiones, verificar saldo
+    IF v_sub.billing_type = 'sessions' THEN
+        IF v_sub.remaining_sessions <= 0 THEN
+            UPDATE public.athlete_subscriptions
+            SET status = 'exhausted', updated_at = NOW()
+            WHERE id = v_sub.id;
+
+            RETURN jsonb_build_object(
+                'allowed', FALSE,
+                'reason', 'NO_SESSIONS_LEFT',
+                'message', 'Has agotado las sesiones de tu tarifa actual.'
+            );
+        END IF;
+
+        v_new_balance := v_sub.remaining_sessions - 1;
+
+        UPDATE public.athlete_subscriptions
+        SET remaining_sessions = v_new_balance,
+            status = CASE WHEN v_new_balance = 0 THEN 'exhausted' ELSE 'active' END,
+            updated_at = NOW()
+        WHERE id = v_sub.id;
+
+        INSERT INTO public.membership_session_logs (
+            subscription_id,
+            athlete_id,
+            reservation_id,
+            action,
+            sessions_delta,
+            balance_after,
+            zone,
+            notes
+        ) VALUES (
+            v_sub.id,
+            p_athlete_id,
+            p_reservation_id,
+            p_action,
+            -1,
+            v_new_balance,
+            p_required_zone,
+            'Sesión consumida en ' || p_required_zone
+        );
+
+        RETURN jsonb_build_object(
+            'allowed', TRUE,
+            'billing_type', 'sessions',
+            'subscription_id', v_sub.id,
+            'remaining_sessions', v_new_balance,
+            'message', 'Sesión descontada correctamente. Quedan ' || v_new_balance || ' sesiones.'
+        );
+    END IF;
+
+    RETURN jsonb_build_object('allowed', FALSE, 'reason', 'UNKNOWN_ERROR');
+END;
+$$;
+
+-- Restricción de privilegios de ejecución para la función atómica
+REVOKE EXECUTE ON FUNCTION public.consume_membership_session(UUID, TEXT, UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.consume_membership_session(UUID, TEXT, UUID, TEXT) TO authenticated;
+
+-- ============================================================================
+-- 22b. FUNCIÓN SEGURA: MODIFICAR RENOVACIÓN AUTOMÁTICA (PREVIENE MANIPULACIÓN DE SALDO)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.set_subscription_auto_renew(
+    p_subscription_id UUID,
+    p_auto_renew BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, auth, pg_temp
+AS $$
+DECLARE
+    v_caller_uid UUID := auth.uid();
+    v_sub RECORD;
+BEGIN
+    IF v_caller_uid IS NULL THEN
+        RAISE EXCEPTION 'Usuario no autenticado' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    SELECT * INTO v_sub
+    FROM public.athlete_subscriptions
+    WHERE id = p_subscription_id;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', false, 'message', 'Suscripción no encontrada');
+    END IF;
+
+    -- Solo el titular de la suscripción o un administrador pueden alternar la renovación
+    IF v_sub.athlete_id <> v_caller_uid AND NOT public.is_admin() THEN
+        RAISE EXCEPTION 'Acceso denegado: Violación de aislamiento de datos (IDOR)'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    UPDATE public.athlete_subscriptions
+    SET auto_renew = p_auto_renew,
+        updated_at = NOW()
+    WHERE id = p_subscription_id;
+
+    RETURN jsonb_build_object('success', true, 'auto_renew', p_auto_renew);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.set_subscription_auto_renew(UUID, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.set_subscription_auto_renew(UUID, BOOLEAN) TO authenticated;
+
+-- ============================================================================
+-- 22c. FUNCIÓN SEGURA: REEMBOLSAR SESIÓN POR CANCELACIÓN
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.refund_membership_session(
+    p_subscription_id UUID,
+    p_athlete_id UUID,
+    p_reservation_id UUID DEFAULT NULL,
+    p_zone TEXT DEFAULT 'traditional',
+    p_notes TEXT DEFAULT 'Sesión devuelta por cancelación dentro de plazo'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, auth, pg_temp
+AS $$
+DECLARE
+    v_caller_uid UUID := auth.uid();
+    v_sub RECORD;
+    v_new_bal INTEGER;
+BEGIN
+    IF v_caller_uid IS NOT NULL AND v_caller_uid <> p_athlete_id AND NOT public.is_admin() THEN
+        RAISE EXCEPTION 'Acceso denegado: Violación de aislamiento de datos (IDOR)'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    SELECT * INTO v_sub
+    FROM public.athlete_subscriptions
+    WHERE id = p_subscription_id AND athlete_id = p_athlete_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', false, 'message', 'Suscripción no encontrada');
+    END IF;
+
+    IF v_sub.remaining_sessions IS NOT NULL THEN
+        v_new_bal := LEAST(v_sub.remaining_sessions + 1, COALESCE(v_sub.total_sessions, 999));
+
+        UPDATE public.athlete_subscriptions
+        SET remaining_sessions = v_new_bal,
+            status = 'active',
+            updated_at = NOW()
+        WHERE id = v_sub.id;
+
+        INSERT INTO public.membership_session_logs (
+            subscription_id,
+            athlete_id,
+            reservation_id,
+            action,
+            sessions_delta,
+            balance_after,
+            zone,
+            notes
+        ) VALUES (
+            v_sub.id,
+            p_athlete_id,
+            p_reservation_id,
+            'refund_cancellation',
+            1,
+            v_new_bal,
+            p_zone,
+            p_notes
+        );
+
+        RETURN jsonb_build_object('success', true, 'remaining_sessions', v_new_bal);
+    END IF;
+
+    RETURN jsonb_build_object('success', true, 'message', 'Tarifa por tiempo, sin cargo por sesión');
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.refund_membership_session(UUID, UUID, UUID, TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.refund_membership_session(UUID, UUID, UUID, TEXT, TEXT) TO authenticated;
+
+-- ============================================================================
+-- 23. RLS PARA EL MÓDULO DE TARIFAS Y MEMBRESÍAS
+-- ============================================================================
+ALTER TABLE public.plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.athlete_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.membership_session_logs ENABLE ROW LEVEL SECURITY;
+
+DO $$ BEGIN
+    DROP POLICY IF EXISTS "Cualquiera autenticado puede ver planes activos" ON public.plans;
+    CREATE POLICY "Cualquiera autenticado puede ver planes activos"
+        ON public.plans FOR SELECT
+        TO authenticated
+        USING (is_active = TRUE OR public.is_admin());
+
+    DROP POLICY IF EXISTS "Solo coach puede gestionar planes" ON public.plans;
+    CREATE POLICY "Solo coach puede gestionar planes"
+        ON public.plans FOR ALL
+        TO authenticated
+        USING (public.is_admin())
+        WITH CHECK (public.is_admin());
+
+    DROP POLICY IF EXISTS "Atleta ve sus suscripciones" ON public.athlete_subscriptions;
+    CREATE POLICY "Atleta ve sus suscripciones"
+        ON public.athlete_subscriptions FOR SELECT
+        TO authenticated
+        USING (athlete_id = auth.uid() OR public.is_admin());
+
+    DROP POLICY IF EXISTS "Admin gestiona suscripciones" ON public.athlete_subscriptions;
+    CREATE POLICY "Admin gestiona suscripciones"
+        ON public.athlete_subscriptions FOR ALL
+        TO authenticated
+        USING (public.is_admin())
+        WITH CHECK (public.is_admin());
+
+    DROP POLICY IF EXISTS "Atleta ve sus logs de sesiones" ON public.membership_session_logs;
+    CREATE POLICY "Atleta ve sus logs de sesiones"
+        ON public.membership_session_logs FOR SELECT
+        TO authenticated
+        USING (athlete_id = auth.uid() OR public.is_admin());
+
+    DROP POLICY IF EXISTS "Admin gestiona logs de sesiones" ON public.membership_session_logs;
+    CREATE POLICY "Admin gestiona logs de sesiones"
+        ON public.membership_session_logs FOR ALL
+        TO authenticated
+        USING (public.is_admin())
+        WITH CHECK (public.is_admin());
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+-- Datos semilla iniciales idempotentes
+INSERT INTO public.plans (id, name, description, billing_type, price_cents, duration_days, session_limit, access_zones, is_active)
+VALUES
+    ('11111111-1111-4111-a111-111111111111', 'Bono Mensual 12 Sesiones', 'Acceso a 12 clases al mes con reserva en WODs y Musculación', 'sessions', 6500, 30, 12, '["competitors", "traditional"]'::jsonb, true),
+    ('22222222-2222-4222-a222-222222222222', 'Membresía Ilimitada Competitor', 'Acceso libre e ilimitado 30 días a Competitors Hub, Gym y Open Box', 'time_based', 8500, 30, NULL, '["competitors", "traditional", "open_box"]'::jsonb, true),
+    ('33333333-3333-4333-a333-333333333333', 'Gym Fitness Tradicional', 'Acceso libre a zona de musculación y rutinas guiadas por grupos musculares', 'time_based', 4500, 30, NULL, '["traditional"]'::jsonb, true),
+    ('44444444-4444-4444-a444-444444444444', 'Bono 8 Sesiones', 'Ideal para atletas que combinan con otros deportes (2 días / semana)', 'sessions', 5000, 30, 8, '["competitors", "traditional"]'::jsonb, true)
+ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- 24. APROVISIONAMIENTO Y PROMOCIÓN AUTOMÁTICA DE SUPERADMINISTRADOR
+--     Cuenta: jx.pedrosa@gmail.com
+-- ============================================================================
+DO $$
+DECLARE
+  v_superadmin_id UUID;
+BEGIN
+  SELECT id INTO v_superadmin_id
+  FROM auth.users
+  WHERE lower(email) = 'jx.pedrosa@gmail.com'
+  LIMIT 1;
+
+  IF v_superadmin_id IS NOT NULL THEN
+    -- Confirmar email automáticamente y asignar claims de Superadministrador en auth.users
+    UPDATE auth.users
+    SET email_confirmed_at = COALESCE(email_confirmed_at, NOW()),
+        raw_app_meta_data = COALESCE(raw_app_meta_data, '{}'::jsonb) ||
+          '{"role": "admin", "is_superadmin": true, "access_zones": ["competitors", "traditional"], "membership": "Superadministrador & Head Coach"}'::jsonb,
+        raw_user_meta_data = COALESCE(raw_user_meta_data, '{}'::jsonb) ||
+          '{"name": "J. Pedrosa (Superadmin)", "role": "admin"}'::jsonb,
+        updated_at = NOW()
+    WHERE id = v_superadmin_id;
+
+    -- Asegurar perfil con rol 'admin' en public.athletes
+    INSERT INTO public.athletes (
+      id, email, username, name, role, membership, access_zones, avatar, focus
+    ) VALUES (
+      v_superadmin_id,
+      'jx.pedrosa@gmail.com',
+      'jx.pedrosa',
+      'J. Pedrosa (Superadmin)',
+      'admin',
+      'Superadministrador & Head Coach',
+      '["competitors", "traditional"]'::jsonb,
+      'JP',
+      'Superadministración Global del Box'
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      role = 'admin',
+      name = 'J. Pedrosa (Superadmin)',
+      membership = 'Superadministrador & Head Coach',
+      access_zones = '["competitors", "traditional"]'::jsonb,
+      avatar = 'JP',
+      updated_at = NOW();
+  END IF;
+END $$;
+
+
 
 
 

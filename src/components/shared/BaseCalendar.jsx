@@ -69,7 +69,7 @@ export default function BaseCalendar({
               fontWeight: '800',
               letterSpacing: '0.04em',
               textTransform: 'uppercase',
-              color: '#ffffff'
+              color: 'var(--text-primary)'
             }}>
               {title}
             </span>
