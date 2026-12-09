@@ -636,10 +636,10 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
               </div>
               <div>
                 <h3 style={{ fontSize: '14px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
-                  Importador de Rutinas (PDF &amp; Word)
+                  Importador de entrenamientos
                 </h3>
                 <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '2px 0 0 0' }}>
-                  Cargar documentos PDF (.pdf) o Word (.docx) y convertirlos automáticamente en WODs
+                  Modo ventana (PDF enmarcado + cronos encadenados) o Modo lectura con Gemini IA en hasta 3 partes
                 </p>
               </div>
             </div>
@@ -850,7 +850,7 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
           {currentSection === 'memberships' && 'Tarifas y Membresías'}
           {currentSection === 'readiness' && 'Radar de Sueño & Bienestar'}
           {currentSection === 'plans' && 'Planificación Semanal'}
-          {currentSection === 'importer' && 'Importador Word (.docx)'}
+          {currentSection === 'importer' && 'Importador de entrenamientos'}
           {currentSection === 'branding' && 'Marca & Logotipo'}
         </span>
       </div>
@@ -1586,10 +1586,13 @@ export default function AdminPanel({ onNavigateToRoutine, onSwitchToStudentView 
       )}
 
       {/* ===================================================================== */}
-      {/* 4. SECCIÓN: IMPORTADOR WORD (.DOCX) */}
+      {/* 4. SECCIÓN: IMPORTADOR DE ENTRENAMIENTOS (2 MODOS) */}
       {/* ===================================================================== */}
       {currentSection === 'importer' && (
-        <WordImporter onWorkoutImported={onNavigateToRoutine} />
+        <WordImporter
+          onWorkoutPublished={onNavigateToRoutine}
+          onWorkoutImported={onNavigateToRoutine}
+        />
       )}
 
       {/* ===================================================================== */}

@@ -6,13 +6,18 @@ import { LogOut, Shield, Database } from 'lucide-react';
 import SupabaseSyncModal from '../admin/SupabaseSyncModal';
 
 export default function Header({ onOpenPrivacy }) {
-  const { currentUser, isAdmin, logout } = useAuth();
+  const { currentUser, isAdmin, isImpersonatingAthlete, userEnvironment, logout } = useAuth();
   const { customLogoUrl, activeZone, setActiveZone, setActiveWorkoutDetail, isSupabaseConfigured } = useWorkouts();
   const [isSupabaseModalOpen, setIsSupabaseModalOpen] = useState(false);
+  const canSwitchZones = isAdmin && !isImpersonatingAthlete;
 
   const handleReturnToHub = () => {
     setActiveWorkoutDetail(null);
-    setActiveZone('dashboard');
+    if (canSwitchZones) {
+      setActiveZone('dashboard');
+    } else if (userEnvironment === 'competitors' || userEnvironment === 'traditional') {
+      setActiveZone(userEnvironment);
+    }
   };
 
   return (
@@ -38,20 +43,17 @@ export default function Header({ onOpenPrivacy }) {
 
         {activeZone !== 'dashboard' && (
           <button
-            onClick={handleReturnToHub}
+            type="button"
+            onClick={canSwitchZones ? handleReturnToHub : undefined}
             style={{
               fontSize: '10px',
               fontWeight: '800',
               padding: '2px 8px',
               borderRadius: 'var(--radius-full)',
-              background: activeZone === 'competitors' 
-                ? 'var(--brand-purple-tint)' 
-                : 'rgba(124, 58, 237, 0.1)',
-              border: activeZone === 'competitors' 
-                ? '1px solid var(--brand-purple-border)' 
-                : '1px solid rgba(124, 58, 237, 0.25)',
-              color: activeZone === 'competitors' ? 'var(--brand-purple)' : '#7c3aed',
-              cursor: 'pointer'
+              background: '#f3eeff',
+              border: '1px solid #ddd6fe',
+              color: '#7028D8',
+              cursor: canSwitchZones ? 'pointer' : 'default'
             }}
           >
             {activeZone === 'competitors' ? '⚡ Competidores' : '🏋️ Gimnasio'}

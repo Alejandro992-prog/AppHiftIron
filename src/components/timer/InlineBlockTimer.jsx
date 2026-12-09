@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Pause, RotateCcw, Timer as TimerIcon, Volume2, VolumeX, ChevronDown, ChevronUp } from 'lucide-react';
+import { Play, Pause, RotateCcw, Timer as TimerIcon, Volume2, VolumeX, ChevronUp } from 'lucide-react';
 import BoxTimer from './BoxTimer';
 import { boxAudio } from '../../utils/boxAudio';
 
@@ -23,13 +23,22 @@ function formatMMSS(sec) {
 }
 
 /**
- * Cronómetro interactivo compacto integrado dentro de cada Bloque de la Ficha Iron Program.
- * - Soporta 'rest' (descanso) e 'interval' (ej: Cada 1:30 x 8 rondas) directamente en línea.
- * - Soporta 'fortime', 'amrap', 'emom', 'tabata' mostrando una barra directa que despliega el BoxTimer preconfigurado.
+ * Cronómetro interactivo integrado dentro de cada Bloque.
+ * Paleta oficial invertida: fondo blanco (#FFFFFF), textos negros (#09090B) y acentos lila (#7028D8).
  */
-export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }) {
+export default function InlineBlockTimer({
+  groupTimer,
+  accentColor: _accentColor = '#7028D8',
+  blockTitle = '',
+  exercises = [],
+  coachName = 'Head Coach',
+  objective = '',
+  onNextBlock = null,
+  nextBlockLabel = ''
+}) {
   const timerType = groupTimer?.type || 'none';
   const isWodTimer = ['fortime', 'amrap', 'emom', 'tabata'].includes(timerType);
+  const lilac = '#7028D8';
 
   const initialSeconds = Math.max(5, Number(groupTimer?.seconds) || 60);
   const totalRounds = timerType === 'interval' ? Math.max(1, Number(groupTimer?.rounds) || 4) : 1;
@@ -90,13 +99,13 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
     return (
       <div style={{
         background: '#ffffff',
-        border: `1.5px solid ${accentColor}38`,
-        borderRadius: '14px',
-        padding: '10px 14px',
+        border: '1.5px solid #ddd6fe',
+        borderRadius: '16px',
+        padding: '12px 14px',
         display: 'flex',
         flexDirection: 'column',
         gap: '10px',
-        boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)'
+        boxShadow: '0 4px 14px rgba(112, 40, 216, 0.06)'
       }}>
         <div style={{
           display: 'flex',
@@ -107,11 +116,11 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <div style={{
-              width: '30px',
-              height: '30px',
-              borderRadius: '8px',
-              background: `${accentColor}16`,
-              color: accentColor,
+              width: '32px',
+              height: '32px',
+              borderRadius: '10px',
+              background: '#f3eeff',
+              color: lilac,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center'
@@ -119,10 +128,10 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
               <TimerIcon size={16} />
             </div>
             <div>
-              <span style={{ fontSize: '10px', fontWeight: '800', textTransform: 'uppercase', color: 'var(--text-muted)', display: 'block', lineHeight: 1.1 }}>
+              <span style={{ fontSize: '10px', fontWeight: '800', textTransform: 'uppercase', color: '#52525b', display: 'block', lineHeight: 1.1 }}>
                 Cronómetro del Bloque
               </span>
-              <span style={{ fontSize: '12.5px', fontWeight: '900', color: accentColor }}>
+              <span style={{ fontSize: '12.5px', fontWeight: '900', color: '#09090b' }}>
                 {groupTimer?.label || `${timerType.toUpperCase()} · ${groupTimer?.minutes || 12} min`}
               </span>
             </div>
@@ -137,7 +146,7 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
               gap: '6px',
               padding: '7px 14px',
               borderRadius: '999px',
-              background: accentColor,
+              background: lilac,
               color: '#ffffff',
               fontSize: '12px',
               fontWeight: '800',
@@ -151,34 +160,45 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
 
         {isWodExpanded && (
           <div style={{ paddingTop: '4px' }}>
-            <BoxTimer initialPreset={groupTimer} />
+            <BoxTimer
+              initialPreset={groupTimer}
+              compact
+              workoutContextData={{
+                blockTitle: blockTitle || 'BLOQUE ACTIVO',
+                coachName,
+                objective,
+                exercises
+              }}
+              onNextBlock={onNextBlock}
+              nextBlockLabel={nextBlockLabel}
+            />
           </div>
         )}
       </div>
     );
   }
 
-  // Modo 'rest' o 'interval' en barra compacta directa (lista para pulsar Play sin abrir nada)
+  // Modo 'rest' o 'interval' en barra compacta directa (blanco / negro / lila)
   return (
     <div style={{
       background: '#ffffff',
-      border: `1.5px solid ${isRunning ? accentColor : `${accentColor}38`}`,
-      borderRadius: '14px',
-      padding: '10px 14px',
+      border: `1.5px solid ${isRunning ? lilac : '#ddd6fe'}`,
+      borderRadius: '16px',
+      padding: '12px 14px',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: '10px',
       flexWrap: 'wrap',
-      boxShadow: isRunning ? `0 0 0 3px ${accentColor}22` : '0 2px 8px rgba(15, 23, 42, 0.05)'
+      boxShadow: isRunning ? '0 0 0 3px rgba(112, 40, 216, 0.16)' : '0 4px 12px rgba(15, 23, 42, 0.04)'
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
         <div style={{
-          width: '34px',
-          height: '34px',
+          width: '36px',
+          height: '36px',
           borderRadius: '10px',
-          background: `${accentColor}16`,
-          color: accentColor,
+          background: '#f3eeff',
+          color: lilac,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -189,7 +209,7 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
 
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)' }}>
+            <span style={{ fontSize: '11px', fontWeight: '800', color: '#09090b' }}>
               {groupTimer?.label || (timerType === 'interval' ? `Intervalo ${formatMMSS(initialSeconds)}` : `Descanso ${initialSeconds}s`)}
             </span>
             {totalRounds > 1 && (
@@ -198,8 +218,8 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
                 fontWeight: '900',
                 padding: '2px 7px',
                 borderRadius: '999px',
-                background: `${accentColor}18`,
-                color: accentColor
+                background: '#f3eeff',
+                color: lilac
               }}>
                 Ronda {currentRound}/{totalRounds}
               </span>
@@ -207,12 +227,12 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
           </div>
 
           <div style={{
-            fontSize: '24px',
+            fontSize: '26px',
             fontWeight: '900',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-            color: secondsLeft === 0 ? '#dc2626' : '#0f172a',
+            fontFamily: 'var(--font-heading), ui-monospace, monospace',
+            color: secondsLeft === 0 ? '#dc2626' : '#09090b',
             lineHeight: 1.1,
-            letterSpacing: '0.03em'
+            letterSpacing: '0.02em'
           }}>
             {formatMMSS(secondsLeft)}
           </div>
@@ -228,8 +248,9 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
             width: '32px',
             height: '32px',
             borderRadius: '50%',
-            background: '#f1f5f9',
-            color: soundEnabled ? accentColor : '#94a3b8',
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            color: soundEnabled ? lilac : '#94a3b8',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -247,8 +268,9 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
             width: '32px',
             height: '32px',
             borderRadius: '50%',
-            background: '#f1f5f9',
-            color: '#475569',
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            color: '#09090b',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -267,9 +289,9 @@ export default function InlineBlockTimer({ groupTimer, accentColor = '#13233A' }
             gap: '5px',
             padding: '8px 14px',
             borderRadius: '999px',
-            background: isRunning ? '#f1f5f9' : accentColor,
-            color: isRunning ? accentColor : '#ffffff',
-            border: isRunning ? `1.5px solid ${accentColor}` : 'none',
+            background: isRunning ? '#f3eeff' : lilac,
+            color: isRunning ? lilac : '#ffffff',
+            border: isRunning ? `1.5px solid ${lilac}` : 'none',
             fontSize: '12px',
             fontWeight: '800',
             cursor: 'pointer'

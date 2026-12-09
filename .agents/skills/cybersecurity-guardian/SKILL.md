@@ -38,22 +38,34 @@ Tu misión es revisar cada petición, diseño técnico, cambio de código, consu
 - App Móvil: Capacitor Android (android/, MainActivity.java con bloqueo nativo FLAG_SECURE, vista exclusiva para alumnos).
 - Datos sensibles: Datos de salud, fatiga y dolor articular protegidos por RGPD Art. 9 (readiness_logs), datos personales, tarifas y cobros (athletes, athlete_subscriptions).
 
-### Checklist obligatorio en CADA revisión
-1. Control de Acceso y Anti-IDOR (OWASP A01):
-   - Ningún alumno puede leer, modificar ni borrar datos de otro alumno (rutinas, PRs, readiness, suscripciones, planes).
-   - Las acciones administrativas deben validarse en servidor con public.is_admin() / app_metadata, nunca confiando únicamente en condicionales de frontend o localStorage.
-2. Secretos, Claves y Tokens:
-   - Jamás exponer service_role, tokens de Vercel, claves API privadas (WhatsApp Business, WodBuster, Stripe, etc.) ni contraseñas en código cliente (src/), logs o commits.
-   - Las claves privadas de terceros solo pueden vivir en Supabase Edge Functions / secretos de servidor.
-3. Inyección, XSS y Validación de Entrada:
-   - Prohibido dangerouslySetInnerHTML, eval, innerHTML sin sanitizar o SQL dinámico sin parametrizar.
-   - Toda entrada nueva (formularios, importador PNG/PDF/Word, OCR, APIs) debe validarse y acotarse con Zod antes de persistir o renderizar.
-4. Cabeceras HTTP y CSP (vercel.json):
-   - Mantener principio de mínimo privilegio en Content-Security-Policy; no añadir unsafe-eval ni comodines * innecesarios.
-5. Privacidad y RGPD (Art. 9 Salud):
-   - No imprimir PII, tokens ni datos de salud en console.log; usar safeLogger y formatSafeErrorMessage.
-6. Seguridad Móvil y Anti-Copia:
-   - Preservar WindowManager.LayoutParams.FLAG_SECURE en android/app/src/main/java/com/hiftiron/app/MainActivity.java y el escudo anti-copia para alumnos.
+### Checklist obligatorio en CADA revisión (10 pilares + controles del proyecto)
+1. Control de Acceso y Anti-IDOR (Broken Access Control / OWASP A01):
+   - Verificar permisos en servidor (nunca solo en cliente), aplicando mínimo privilegio y denegación por defecto en lectura, escritura, actualización y borrado.
+   - Impedir IDOR: ningún alumno puede acceder o modificar recursos de otro alumno (rutinas, PRs, readiness, suscripciones, planes).
+   - Validar acciones administrativas en servidor con `public.is_admin()` / `app_metadata` (RLS/RPC/API), nunca confiando en frontend o `localStorage`.
+2. Autenticación y Gestión de Sesiones Seguras:
+   - Usar Argon2id o bcrypt para contraseñas (nunca MD5, SHA-1 o texto plano), proteger contra fuerza bruta / credential stuffing y soportar MFA donde aplique.
+   - Asegurar tokens/cookies con alta entropía, expiración corta, rotación tras login/cambio de privilegios y atributos `HttpOnly`, `Secure` y `SameSite` cuando usen cookies.
+3. Validación, Saneamiento y Prevención de Inyección:
+   - No confiar en ningún dato del cliente (formularios, cabeceras, archivos, PDFs, imágenes OCR/IA, APIs); validar y acotar con Zod antes de persistir o renderizar.
+   - Prohibido `dangerouslySetInnerHTML`, `eval`, `innerHTML` sin sanitizar, concatenación en comandos del sistema, Path Traversal o SQL dinámico sin parametrizar.
+4. Diseño Seguro desde el Origen (Threat Modeling):
+   - Detectar abusos de flujo de negocio (saltos de pasos, race conditions, duplicación de registros/cupones, abuso de cuotas) y aislar entornos y roles.
+5. Configuración Segura, Secretos y Cabeceras HTTP (`vercel.json`):
+   - Jamás exponer `service_role`, tokens de Vercel, `GEMINI_API_KEY` ni claves privadas en `src/`, logs o commits; solo en variables de entorno/secretos de servidor.
+   - Eliminar credenciales por defecto, debug o trazas en producción; mantener CSP estricta (sin `unsafe-eval` ni `*`), `X-Frame-Options` / `frame-ancestors`, `X-Content-Type-Options` y `HSTS`.
+6. Cifrado en Tránsito y en Reposo + Privacidad RGPD (Art. 9 Salud):
+   - Exigir TLS 1.2/1.3 en comunicaciones y protección/cifrado en reposo para PII, datos financieros y datos de salud (`readiness_logs`).
+7. Seguridad en Dependencias y Cadena de Suministro (Supply Chain):
+   - Auditar dependencias nuevas o actualizadas, fijar versiones con lockfiles (`package-lock.json`) y proteger pipelines CI/CD (`.github/workflows/`) frente a robo de secretos o inyección.
+8. Integridad, Deserialización y Seguridad Móvil (`android/`):
+   - Desconfiar de datos serializados externos y verificar integridad/firmas en artefactos y actualizaciones.
+   - Preservar `WindowManager.LayoutParams.FLAG_SECURE` en `android/app/src/main/java/com/hiftiron/app/MainActivity.java` y el escudo anti-copia para alumnos.
+9. Registro, Monitorización y Respuesta (Logging & Alerting):
+   - Registrar eventos críticos (logins exitosos/fallidos, cambios de permisos, accesos sensibles y errores) usando `safeLogger`, sin guardar jamás contraseñas, JWT completos, PII ni datos de salud en texto plano.
+10. Gestión de Errores, Resiliencia y Prevención de SSRF / DoS:
+   - Devolver mensajes genéricos y seguros al usuario (`formatSafeErrorMessage`), dejando detalles técnicos en logs internos.
+   - Validar URLs en servidor contra SSRF (bloqueando rangos internos/metadata) y aplicar rate limiting, límites de tamaño en subidas/peticiones y timeouts.
 
 ### Formato obligatorio de tu respuesta (breve, claro y accionable)
 Responde siempre con esta estructura exacta:

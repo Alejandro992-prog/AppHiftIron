@@ -33,7 +33,44 @@ export const AthletePayloadSchema = z.object({
   experience: cleanText(50).nullable().optional(),
   injuries: cleanText(200).nullable().optional(),
   subscription_renewal_date: cleanText(30).nullable().optional(),
-  group_id: cleanText(64).nullable().optional()
+  group_id: cleanText(64).nullable().optional(),
+  onboarding_completed: z.boolean().optional().default(true),
+  billing_status: z.enum(['trial', 'active', 'expired', 'past_due', 'cancelled']).optional().default('active'),
+  trial_started_at: cleanText(50).nullable().optional(),
+  trial_ends_at: cleanText(50).nullable().optional()
+});
+
+export const GymRegistrationSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Introduce un correo electrónico válido.').max(150),
+  password: z
+    .string()
+    .min(8, 'La contraseña debe tener al menos 8 caracteres.')
+    .max(128, 'La contraseña no puede superar 128 caracteres.'),
+  name: cleanText(100).refine((val) => val.length >= 2, 'El nombre completo es obligatorio (mín. 2 caracteres).'),
+  phone: cleanText(30).refine((val) => val.length >= 6, 'Introduce un teléfono válido (mín. 6 dígitos).'),
+  experience: cleanText(50).optional().default('Principiante (< 1 año)'),
+  focus: cleanText(100).optional().default('Hipertrofia & Fuerza'),
+  acceptTerms: z.literal(true, {
+    errorMap: () => ({ message: 'Debes aceptar la política de privacidad para crear tu cuenta.' })
+  }),
+  healthReadinessConsent: z.boolean().optional().default(false)
+});
+
+export const CompetitorOnboardingSchema = z.object({
+  name: cleanText(100).refine((val) => val.length >= 2, 'Tu nombre completo es obligatorio.'),
+  phone: cleanText(30).refine((val) => val.length >= 6, 'Introduce un teléfono de contacto válido.'),
+  experience: cleanText(50).refine((val) => val.length >= 2, 'Selecciona tu nivel de experiencia.'),
+  focus: cleanText(100).refine((val) => val.length >= 2, 'Indica tu objetivo principal.'),
+  injuries: cleanText(200).optional().default('Ninguna'),
+  password: z
+    .string()
+    .min(8, 'La contraseña debe tener al menos 8 caracteres.')
+    .max(128, 'La contraseña no puede superar 128 caracteres.')
+    .optional(),
+  acceptTerms: z.literal(true, {
+    errorMap: () => ({ message: 'Debes aceptar las condiciones de servicio y privacidad.' })
+  }),
+  healthReadinessConsent: z.boolean().optional().default(false)
 });
 
 export const PrPayloadSchema = z.object({
@@ -123,6 +160,53 @@ export const SectionSchema = z.object({
   exercises: z.array(ExerciseBlockSchema).max(30).default([])
 });
 
+const SafeJpegDataUriSchema = z
+  .string()
+  .max(450000, 'La página rasterizada excede el límite permitido.')
+  .regex(
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/,
+    'Formato de lámina PDF no válido (solo image/jpeg base64).'
+  );
+
+export const WindowPartSchema = z.object({
+  partIndex: z.number().int().min(1).max(3),
+  title: cleanText(120).optional().default(''),
+  fileName: cleanText(120).optional().default(''),
+  pages: z.array(SafeJpegDataUriSchema).min(1).max(2)
+});
+
+export const TimerSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    layout: cleanText(40).optional(),
+    importMode: z.enum(['window', 'document_read']).optional(),
+    coachName: cleanText(80).optional(),
+    brandHeader: cleanText(120).optional(),
+    sessionMeta: cleanText(120).optional(),
+    footerNote: cleanText(120).optional(),
+    type: cleanText(30).optional(),
+    label: cleanText(100).optional(),
+    minutes: z.number().min(0).max(180).optional(),
+    seconds: z.number().min(0).max(3600).optional(),
+    intervalSeconds: z.number().min(0).max(3600).optional(),
+    rounds: z.number().int().min(1).max(99).optional(),
+    tabataWorkSeconds: z.number().int().min(1).max(600).optional(),
+    tabataRestSeconds: z.number().int().min(0).max(600).optional(),
+    emomIntervalMinutes: z.number().int().min(1).max(60).optional(),
+    windowParts: z.array(WindowPartSchema).max(3).optional()
+  })
+  .superRefine((val, ctx) => {
+    if (Array.isArray(val.windowParts)) {
+      const totalPages = val.windowParts.reduce((acc, part) => acc + (part.pages?.length || 0), 0);
+      if (totalPages > 6) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'El máximo permitido es de 6 láminas PDF entre las 3 partes.'
+        });
+      }
+    }
+  });
+
 export const WorkoutPayloadSchema = z.object({
   id: cleanText(80),
   zone: ZoneEnum.default('traditional'),
@@ -137,7 +221,7 @@ export const WorkoutPayloadSchema = z.object({
   sections: z.array(SectionSchema).max(20).default([]),
   view_mode: z.enum(['structured', 'classic']).default('structured'),
   classic_content: z.string().max(10000).nullable().optional().default(''),
-  timer_settings: z.record(z.any()).optional().default({}),
+  timer_settings: TimerSettingsSchema.optional().default({}),
   updated_at: cleanText(50).optional()
 });
 

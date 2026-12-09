@@ -4,8 +4,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useWorkouts } from '../../context/WorkoutContext';
 
 export default function BottomNav({ activeTab, setActiveTab }) {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isImpersonatingAthlete, userEnvironment } = useAuth();
   const { activeZone, setActiveZone, setActiveWorkoutDetail } = useWorkouts();
+  const isCoachNav = isAdmin && !isImpersonatingAthlete;
 
   const handleTabClick = (tabId) => {
     if (tabId === 'hub') {
@@ -15,16 +16,21 @@ export default function BottomNav({ activeTab, setActiveTab }) {
     } else if (tabId === 'admin') {
       setActiveWorkoutDetail(null);
       setActiveTab('admin');
+    } else if (tabId === 'workouts') {
+      setActiveWorkoutDetail(null);
+      if (!isCoachNav && (userEnvironment === 'competitors' || userEnvironment === 'traditional')) {
+        setActiveZone(userEnvironment);
+      }
+      setActiveTab('workouts');
     } else {
-      // Para 'timer' o 'workouts', delegar en setActiveTab sin forzar borrado del detalle
       setActiveTab(tabId);
     }
   };
 
   const isHubActive = activeTab === 'hub' && activeZone === 'dashboard';
-  const isWorkoutsActive = activeTab === 'workouts' && activeZone !== 'dashboard';
+  const isWorkoutsActive = activeTab === 'workouts' || (!isCoachNav && activeTab === 'hub');
 
-  const tabs = isAdmin ? [
+  const tabs = isCoachNav ? [
     { 
       id: 'admin', 
       label: 'Coach', 
@@ -45,20 +51,14 @@ export default function BottomNav({ activeTab, setActiveTab }) {
     }
   ] : [
     { 
-      id: 'hub', 
-      label: 'Inicio', 
-      icon: LayoutGrid, 
-      isActive: isHubActive 
-    },
-    { 
       id: 'workouts', 
-      label: activeZone === 'competitors' ? 'Competidores' : activeZone === 'traditional' ? 'Gimnasio' : 'Entrenar', 
-      icon: activeZone === 'competitors' ? Flame : Dumbbell,
+      label: userEnvironment === 'competitors' ? 'Competidores' : 'Gimnasio', 
+      icon: userEnvironment === 'competitors' ? Flame : Dumbbell,
       isActive: isWorkoutsActive 
     },
     { 
       id: 'timer', 
-      label: 'Timer', 
+      label: 'Cronómetro', 
       icon: Timer,
       isActive: activeTab === 'timer'
     }

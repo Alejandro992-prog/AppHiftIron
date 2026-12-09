@@ -1,80 +1,131 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-  Play, 
-  Pause, 
-  RotateCcw, 
-  Volume2, 
-  VolumeX, 
-  Plus, 
-  Minus, 
-  CheckCircle, 
-  Mic, 
-  MicOff, 
-  Sparkles,
-  Radio
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  PlusCircle,
+  CheckCircle,
+  Mic,
+  MicOff,
+  ChevronRight
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { boxAudio } from '../../utils/boxAudio';
+import { useWorkouts } from '../../context/WorkoutContext';
 
-// Normaliza cualquier variante de tipo de temporizador ('for_time', 'fortime', 'FOR TIME', 'EMOM', etc.)
+// Logo Hift Iron Box exact lilac palette
+const LILAC_PRIMARY = '#7028D8';
+const LILAC_SECONDARY = '#7C3AED';
+const LILAC_SOFT = '#F3EEFF';
+const LILAC_BORDER = '#DDD6FE';
+
 function normalizeMode(type = '') {
   const clean = (type || '').toLowerCase().replace(/[^a-z]/g, '');
   if (clean.includes('time')) return 'fortime';
   if (clean.includes('amrap')) return 'amrap';
-  if (clean.includes('emom') || clean.includes('interval')) return 'emom';
+  if (clean.includes('emom')) return 'emom';
+  if (clean.includes('interval') || clean.includes('rest')) return 'interval';
   if (clean.includes('tabata')) return 'tabata';
-  return 'fortime';
+  return 'amrap';
 }
 
-export default function BoxTimer({ initialPreset = null }) {
+function splitExerciseDisplay(ex, idx) {
+  const rawName = String(ex?.name || '').trim();
+  const repsStr = String(ex?.reps || ex?.sets || '').trim();
+  const detailStr = String(ex?.rx || ex?.notes || '').trim();
+
+  // Intentar extraer prefijo numérico de repeticiones/metros si viene junto al nombre (ej: "10 Thrusters (42.5 kg)")
+  if (!repsStr) {
+    const match = rawName.match(/^(\d+(?:\s*-\s*\d+)?\s*(?:m|km|cal|reps?|x)?)\s+(.+)$/i);
+    if (match) {
+      return {
+        badge: match[1].trim(),
+        title: match[2].trim(),
+        meta: detailStr
+      };
+    }
+  }
+
+  return {
+    badge: repsStr || `${idx + 1}`,
+    title: rawName,
+    meta: detailStr
+  };
+}
+
+export default function BoxTimer({
+  initialPreset = null,
+  workoutContextData = null,
+  onNextBlock = null,
+  nextBlockLabel = '',
+  compact = false
+}) {
+  const workoutsCtx = useWorkouts();
+  const activeWorkout = workoutContextData?.workout || workoutsCtx?.activeWorkoutDetail || null;
+
   const [mode, setMode] = useState(() => normalizeMode(initialPreset?.type));
   const [isRunning, setIsRunning] = useState(false);
   const [isPrep, setIsPrep] = useState(false);
-  const [prepDuration, setPrepDuration] = useState(10); // 10s, 5s o 3s
-  const [prepSeconds, setPrepSeconds] = useState(10);
-  
+  const [prepDuration, setPrepDuration] = useState(3);
+  const [prepSeconds, setPrepSeconds] = useState(3);
+
   // Audio state
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
 
   // Time tracking
+  const initialIntervalSec = Math.max(5, Number(initialPreset?.seconds) || Number(initialPreset?.intervalSeconds) || 90);
+  const initialTotalMinutes = Math.max(1, Number(initialPreset?.minutes) || 12);
+  const initialTotalRounds = Math.max(1, Number(initialPreset?.rounds) || 4);
+
   const [seconds, setSeconds] = useState(0); // For Time & EMOM
-  const [targetMinutes, setTargetMinutes] = useState(initialPreset?.minutes || 15); // AMRAP & EMOM total
-  const [remainingSeconds, setRemainingSeconds] = useState((initialPreset?.minutes || 15) * 60);
+  const [targetMinutes, setTargetMinutes] = useState(initialTotalMinutes);
+  const [remainingSeconds, setRemainingSeconds] = useState(initialTotalMinutes * 60);
+
+  // Interval / Rest tracking
+  const [intervalDuration, setIntervalDuration] = useState(initialIntervalSec);
+  const [intervalRemaining, setIntervalRemaining] = useState(initialIntervalSec);
+  const [intervalTotalRounds, setIntervalTotalRounds] = useState(initialTotalRounds);
+  const [intervalRound, setIntervalRound] = useState(1);
 
   // Tabata state
   const [tabataRound, setTabataRound] = useState(1);
   const [isTabataWork, setIsTabataWork] = useState(true);
   const [tabataIntervalSeconds, setTabataIntervalSeconds] = useState(20);
 
-  // AMRAP Round counter
+  // Manual Round counter (+1 Ronda)
   const [completedRounds, setCompletedRounds] = useState(0);
+
+  // Active block index when reading imported PDF workout from standalone timer tab
+  const [selectedImportSectionIdx, setSelectedImportSectionIdx] = useState(0);
 
   const timerRef = useRef(null);
   const wakeLockRef = useRef(null);
   const lastTimestampRef = useRef(null);
 
-  const resetTimer = useCallback(() => {
+  const resetTimer = useCallback((customInterval = intervalDuration, customMinutes = targetMinutes) => {
     setIsRunning(false);
     setIsPrep(false);
     setPrepSeconds(prepDuration);
     setSeconds(0);
-    setRemainingSeconds(targetMinutes * 60);
+    setRemainingSeconds(customMinutes * 60);
+    setIntervalRemaining(customInterval);
+    setIntervalRound(1);
     setTabataRound(1);
     setIsTabataWork(true);
     setTabataIntervalSeconds(20);
     setCompletedRounds(0);
-  }, [prepDuration, targetMinutes]);
+  }, [prepDuration, targetMinutes, intervalDuration]);
 
-  // Screen Wake Lock API: Mantiene la pantalla encendida en móviles mientras el WOD o temporizador está activo
+  // Wake Lock móvil
   useEffect(() => {
     async function requestWakeLock() {
       if (isRunning && typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
         try {
           wakeLockRef.current = await navigator.wakeLock.request('screen');
-        } catch {
-          // Permiso de wake lock no concedido o no soportado
-        }
+        } catch {}
       } else if (!isRunning && wakeLockRef.current) {
         try {
           await wakeLockRef.current.release();
@@ -102,7 +153,6 @@ export default function BoxTimer({ initialPreset = null }) {
     };
   }, [isRunning]);
 
-  // Sincronizar configuración con el motor de audio
   useEffect(() => {
     boxAudio.isMuted = !soundEnabled;
   }, [soundEnabled]);
@@ -111,28 +161,35 @@ export default function BoxTimer({ initialPreset = null }) {
     boxAudio.voiceEnabled = voiceEnabled;
   }, [voiceEnabled]);
 
-  // Update if initialPreset changes
-  const [prevPreset, setPrevPreset] = useState(initialPreset);
-  if (initialPreset !== prevPreset) {
-    setPrevPreset(initialPreset);
-    if (initialPreset) {
-      setMode(normalizeMode(initialPreset.type));
-      if (initialPreset.minutes) {
-        setTargetMinutes(initialPreset.minutes);
-        setRemainingSeconds(initialPreset.minutes * 60);
-      }
-    }
-  }
-
-  const prevPresetEffectRef = useRef(initialPreset);
+  // Sincronizar cambios en initialPreset
+  const prevPresetRef = useRef(initialPreset);
   useEffect(() => {
-    if (prevPresetEffectRef.current !== initialPreset) {
-      prevPresetEffectRef.current = initialPreset;
-      resetTimer();
-    }
-  }, [initialPreset, resetTimer]);
+    if (prevPresetRef.current !== initialPreset && initialPreset) {
+      prevPresetRef.current = initialPreset;
+      const nextMode = normalizeMode(initialPreset.type);
+      const nextMins = Math.max(1, Number(initialPreset.minutes) || Math.ceil((Number(initialPreset.seconds) || 720) / 60));
+      const nextInt = Math.max(5, Number(initialPreset.seconds) || Number(initialPreset.intervalSeconds) || 90);
+      const nextRounds = Math.max(1, Number(initialPreset.rounds) || 4);
 
-  // Main Timer Interval con compensación de drift temporal (timestamp delta)
+      setMode(nextMode);
+      setTargetMinutes(nextMins);
+      setIntervalDuration(nextInt);
+      setIntervalTotalRounds(nextRounds);
+      setIsRunning(false);
+      setIsPrep(false);
+      setPrepSeconds(prepDuration);
+      setSeconds(0);
+      setRemainingSeconds(nextMins * 60);
+      setIntervalRemaining(nextInt);
+      setIntervalRound(1);
+      setTabataRound(1);
+      setIsTabataWork(true);
+      setTabataIntervalSeconds(20);
+      setCompletedRounds(0);
+    }
+  }, [initialPreset, prepDuration]);
+
+  // Motor principal de tiempo
   useEffect(() => {
     if (!isRunning) {
       clearInterval(timerRef.current);
@@ -144,26 +201,20 @@ export default function BoxTimer({ initialPreset = null }) {
     timerRef.current = setInterval(() => {
       const now = Date.now();
       const delta = now - lastTimestampRef.current;
-      
-      // Si ha pasado al menos 1 segundo completo
       if (delta < 1000) return;
-      
+
       const secondsPassed = Math.floor(delta / 1000);
       lastTimestampRef.current += secondsPassed * 1000;
 
-      // Cuenta atrás de preparación (10s, 5s, etc.)
       if (isPrep) {
         setPrepSeconds(prev => {
           const nextSec = prev - secondsPassed;
           if (nextSec <= 0) {
             setIsPrep(false);
-            // ¡BOCINAZO DE SALIDA!
             boxAudio.playBoxBuzzer(0.7);
             boxAudio.speak('¡Vamos!');
             return prepDuration;
           }
-
-          // Avisos sonoros y por voz en 3, 2, 1
           if (nextSec === 3) {
             boxAudio.playCountdownBeep(750);
             boxAudio.speak('Tres');
@@ -174,40 +225,29 @@ export default function BoxTimer({ initialPreset = null }) {
             boxAudio.playCountdownBeep(850);
             boxAudio.speak('Uno');
           }
-
           return nextSec;
         });
         return;
       }
 
-      // 1. FOR TIME (Cronómetro ascendente)
       if (mode === 'fortime') {
         setSeconds(prev => prev + secondsPassed);
-      } 
-      // 2. AMRAP (Cuenta regresiva)
-      else if (mode === 'amrap') {
+      } else if (mode === 'amrap') {
         setRemainingSeconds(prev => {
           if (prev <= secondsPassed) {
             setIsRunning(false);
             boxAudio.playTimeCap();
-            confetti({ particleCount: 90, spread: 70, colors: ['#ff2d78', '#a855f7'] });
+            confetti({ particleCount: 90, spread: 70, colors: [LILAC_PRIMARY, LILAC_SECONDARY] });
             return 0;
           }
-
           const nextSec = prev - secondsPassed;
-
-          // Aviso de último minuto
           if (nextSec === 60) {
             boxAudio.playMinuteTick();
             boxAudio.speak('Último minuto');
-          }
-          // Últimos 10 segundos
-          else if (nextSec === 10) {
+          } else if (nextSec === 10) {
             boxAudio.playCountdownBeep(700);
             boxAudio.speak('Diez segundos');
-          }
-          // 3, 2, 1 final
-          else if (nextSec === 3) {
+          } else if (nextSec === 3) {
             boxAudio.playCountdownBeep(750);
             boxAudio.speak('Tres');
           } else if (nextSec === 2) {
@@ -217,93 +257,105 @@ export default function BoxTimer({ initialPreset = null }) {
             boxAudio.playCountdownBeep(850);
             boxAudio.speak('Uno');
           }
-
           return nextSec;
         });
-      } 
-      // 3. EMOM (Every Minute on the Minute)
-      else if (mode === 'emom') {
+      } else if (mode === 'emom') {
         setSeconds(prev => {
-          const next = prev + 1;
+          const next = prev + secondsPassed;
           const currentMinuteSec = next % 60;
           const currentMinuteNum = Math.floor(next / 60) + 1;
 
-          // Final de todo el bloque EMOM
           if (next >= targetMinutes * 60) {
             setIsRunning(false);
             boxAudio.playTimeCap();
-            confetti({ particleCount: 90, spread: 70 });
+            confetti({ particleCount: 90, spread: 70, colors: [LILAC_PRIMARY, LILAC_SECONDARY] });
             return targetMinutes * 60;
           }
 
-          // Bips a los segundos :57, :58, :59
           if (currentMinuteSec === 57) {
             boxAudio.playCountdownBeep(750);
           } else if (currentMinuteSec === 58) {
             boxAudio.playCountdownBeep(750);
           } else if (currentMinuteSec === 59) {
             boxAudio.playCountdownBeep(850);
-          } 
-          // Segundo :00 -> ¡Nuevo minuto!
-          else if (currentMinuteSec === 0) {
+          } else if (currentMinuteSec === 0) {
             boxAudio.playBoxBuzzer(0.45);
             boxAudio.speak(`Minuto ${currentMinuteNum}`);
           }
-
           return next;
         });
-      } 
-      // 4. TABATA (20s Trabajo / 10s Descanso x 8 rondas)
-      else if (mode === 'tabata') {
+      } else if (mode === 'interval') {
+        setIntervalRemaining(prev => {
+          if (prev <= secondsPassed) {
+            if (intervalRound < intervalTotalRounds) {
+              setIntervalRound(r => r + 1);
+              setCompletedRounds(c => c + 1);
+              boxAudio.playWorkSignal();
+              boxAudio.speak(`Ronda ${intervalRound + 1}`);
+              return intervalDuration;
+            }
+            setIsRunning(false);
+            setCompletedRounds(intervalTotalRounds);
+            boxAudio.playTimeCap();
+            confetti({ particleCount: 90, spread: 70, colors: [LILAC_PRIMARY, LILAC_SECONDARY] });
+            return 0;
+          }
+          const nextSec = prev - secondsPassed;
+          if (nextSec === 3) boxAudio.playCountdownBeep(750);
+          else if (nextSec === 2) boxAudio.playCountdownBeep(750);
+          else if (nextSec === 1) boxAudio.playCountdownBeep(850);
+          return nextSec;
+        });
+      } else if (mode === 'tabata') {
         setTabataIntervalSeconds(prev => {
           if (prev <= 1) {
             if (isTabataWork) {
-              // Fin de trabajo -> Pasar a DESCANSO (10s)
               boxAudio.playRestSignal();
               boxAudio.speak('Descanso');
               setIsTabataWork(false);
               return 10;
             } else {
-              // Fin de descanso -> Pasar a TRABAJO (20s)
               if (tabataRound >= 8) {
-                // Completadas las 8 rondas
                 setIsRunning(false);
+                setCompletedRounds(8);
                 boxAudio.playTimeCap();
-                confetti({ particleCount: 100, spread: 80, colors: ['#ff2d78', '#a855f7', '#10b981'] });
+                confetti({ particleCount: 100, spread: 80, colors: [LILAC_PRIMARY, LILAC_SECONDARY, '#10b981'] });
                 return 0;
               }
               const nextRound = tabataRound + 1;
               boxAudio.playWorkSignal();
               boxAudio.speak(`Ronda ${nextRound}`);
               setTabataRound(nextRound);
+              setCompletedRounds(tabataRound);
               setIsTabataWork(true);
               return 20;
             }
           }
-
           const nextSec = prev - 1;
-          // Cuenta atrás de 3, 2, 1 antes del cambio
-          if (nextSec === 3) {
-            boxAudio.playCountdownBeep(750);
-          } else if (nextSec === 2) {
-            boxAudio.playCountdownBeep(750);
-          } else if (nextSec === 1) {
-            boxAudio.playCountdownBeep(850);
+          if (nextSec <= 3 && nextSec >= 1) {
+            boxAudio.playCountdownBeep(nextSec === 1 ? 850 : 750);
           }
-
           return nextSec;
         });
       }
     }, 1000);
 
     return () => clearInterval(timerRef.current);
-  }, [isRunning, isPrep, mode, prepDuration, targetMinutes, isTabataWork, tabataRound]);
+  }, [isRunning, isPrep, mode, prepDuration, targetMinutes, isTabataWork, tabataRound, intervalDuration, intervalRound, intervalTotalRounds]);
 
-  const handleStart = () => {
-    // Desbloquear AudioContext en móvil en el evento táctil
+  const handleStartOrResume = () => {
     boxAudio.getAudioContext();
-    setIsPrep(true);
-    setPrepSeconds(prepDuration);
+    const isAtInitialZero =
+      (mode === 'fortime' && seconds === 0) ||
+      (mode === 'amrap' && remainingSeconds === targetMinutes * 60) ||
+      (mode === 'emom' && seconds === 0) ||
+      (mode === 'interval' && intervalRemaining === intervalDuration && intervalRound === 1) ||
+      (mode === 'tabata' && tabataRound === 1 && tabataIntervalSeconds === 20 && isTabataWork);
+
+    if (isAtInitialZero && prepDuration > 0) {
+      setIsPrep(true);
+      setPrepSeconds(prepDuration);
+    }
     setIsRunning(true);
     boxAudio.playCountdownBeep(880);
   };
@@ -317,416 +369,671 @@ export default function BoxTimer({ initialPreset = null }) {
   const handleFinishForTime = () => {
     setIsRunning(false);
     boxAudio.playTimeCap();
-    confetti({ particleCount: 100, spread: 75, colors: ['#ff2d78', '#38bdf8', '#fbbf24'] });
+    confetti({ particleCount: 100, spread: 75, colors: [LILAC_PRIMARY, LILAC_SECONDARY, '#10b981'] });
   };
 
   const formatTime = (totalSec) => {
-    const m = Math.floor(totalSec / 60);
-    const s = totalSec % 60;
+    const safe = Math.max(0, Number(totalSec) || 0);
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  // Resolver contexto del bloque importado (para tarjeta "Entrenamiento del bloque")
+  const blockContext = useMemo(() => {
+    if (workoutContextData?.exercises || workoutContextData?.blockTitle) {
+      return {
+        blockTitle: workoutContextData.blockTitle || 'BLOQUE ACTIVO',
+        coachName: workoutContextData.coachName || 'Head Coach',
+        rxLabel: workoutContextData.rxLabel || 'RX',
+        objective: workoutContextData.objective || '',
+        exercises: workoutContextData.exercises || []
+      };
+    }
+
+    if (activeWorkout?.sections?.length > 0) {
+      const safeIdx = Math.min(selectedImportSectionIdx, activeWorkout.sections.length - 1);
+      const sec = activeWorkout.sections[safeIdx];
+      return {
+        blockTitle: sec?.name || activeWorkout.title || 'BLOQUE',
+        coachName: activeWorkout?.timerSettings?.coachName || 'Head Coach',
+        rxLabel: activeWorkout?.zone === 'competitors' ? 'RX' : 'FIT',
+        objective: sec?.callout?.text || sec?.subtitle || activeWorkout?.description || '',
+        exercises: sec?.exercises || [],
+        sections: activeWorkout.sections,
+        workoutTitle: activeWorkout.title
+      };
+    }
+
+    return null;
+  }, [workoutContextData, activeWorkout, selectedImportSectionIdx]);
+
+  // Progreso del anillo circular (0..1)
+  const ringProgress = useMemo(() => {
+    if (isPrep) {
+      return Math.max(0, Math.min(1, prepSeconds / Math.max(1, prepDuration)));
+    }
+    if (mode === 'amrap') {
+      const total = Math.max(1, targetMinutes * 60);
+      return Math.max(0, Math.min(1, remainingSeconds / total));
+    }
+    if (mode === 'emom') {
+      const curInMin = 60 - (seconds % 60);
+      return Math.max(0, Math.min(1, curInMin / 60));
+    }
+    if (mode === 'interval') {
+      return Math.max(0, Math.min(1, intervalRemaining / Math.max(1, intervalDuration)));
+    }
+    if (mode === 'tabata') {
+      const maxInt = isTabataWork ? 20 : 10;
+      return Math.max(0, Math.min(1, tabataIntervalSeconds / maxInt));
+    }
+    // fortime: pulso cada 60s
+    const cycle = seconds % 60;
+    return isRunning ? (cycle === 0 ? 1 : cycle / 60) : 0.72;
+  }, [isPrep, prepSeconds, prepDuration, mode, targetMinutes, remainingSeconds, seconds, intervalRemaining, intervalDuration, isTabataWork, tabataIntervalSeconds, isRunning]);
+
+  const RING_RADIUS = 92;
+  const RING_CIRC = 2 * Math.PI * RING_RADIUS;
+  const ringOffset = RING_CIRC * (1 - ringProgress);
+
+  const badgeText =
+    initialPreset?.label ||
+    (mode === 'amrap'
+      ? `AMRAP ${targetMinutes}:00`
+      : mode === 'emom'
+        ? `EMOM ${targetMinutes}:00`
+        : mode === 'tabata'
+          ? 'TABATA 04:00'
+          : mode === 'interval'
+            ? `CADA ${formatTime(intervalDuration)}`
+            : 'FOR TIME');
+
+  const centerStatusLabel = isPrep
+    ? 'PREPARADOS'
+    : isRunning
+      ? mode === 'tabata'
+        ? isTabataWork
+          ? 'EN CURSO · TRABAJO'
+          : 'EN CURSO · DESCANSO'
+        : 'EN CURSO'
+      : 'LISTO / EN PAUSA';
+
+  const mainTimeStr = isPrep
+    ? `00:${String(prepSeconds).padStart(2, '0')}`
+    : mode === 'fortime'
+      ? formatTime(seconds)
+      : mode === 'amrap'
+        ? formatTime(remainingSeconds)
+        : mode === 'emom'
+          ? formatTime(60 - (seconds % 60) === 60 ? 60 : 60 - (seconds % 60))
+          : mode === 'interval'
+            ? formatTime(intervalRemaining)
+            : `00:${String(tabataIntervalSeconds).padStart(2, '0')}`;
+
+  const subCapLabel = isPrep
+    ? `SALIDA EN ${prepSeconds}s`
+    : mode === 'amrap'
+      ? `CAP ${formatTime(targetMinutes * 60)}`
+      : mode === 'emom'
+        ? `MINUTO ${Math.min(targetMinutes, Math.floor(seconds / 60) + 1)}/${targetMinutes}`
+        : mode === 'interval'
+          ? `RONDA ${intervalRound}/${intervalTotalRounds}`
+          : mode === 'tabata'
+            ? `RONDA ${tabataRound}/8`
+            : 'TIEMPO TRANSCURRIDO';
+
   return (
-    <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      
-      {/* Barra de Configuración de Audio & Sonido */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        background: 'var(--bg-secondary)',
-        padding: '10px 14px',
-        borderRadius: 'var(--radius-md)',
-        border: '1px solid var(--border-subtle)',
-        flexWrap: 'wrap',
-        gap: '8px'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {/* Toggle Sonido Bocina / Beeps */}
-          <button
-            onClick={() => setSoundEnabled(!soundEnabled)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '11px',
-              fontWeight: '700',
-              background: soundEnabled ? 'rgba(255, 45, 120, 0.15)' : 'var(--bg-surface)',
-              color: soundEnabled ? 'var(--brand-pink)' : 'var(--text-muted)',
-              border: soundEnabled ? '1px solid var(--brand-pink)' : '1px solid var(--border-subtle)'
-            }}
-          >
-            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            {soundEnabled ? 'Bocina Box ON' : 'Silencio'}
-          </button>
-
-          {/* Toggle Voz en Español */}
-          <button
-            onClick={() => setVoiceEnabled(!voiceEnabled)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              borderRadius: 'var(--radius-sm)',
-              fontSize: '11px',
-              fontWeight: '700',
-              background: voiceEnabled ? 'rgba(168, 85, 247, 0.15)' : 'var(--bg-surface)',
-              color: voiceEnabled ? 'var(--brand-lilac-light)' : 'var(--text-muted)',
-              border: voiceEnabled ? '1px solid var(--brand-lilac)' : '1px solid var(--border-subtle)'
-            }}
-          >
-            {voiceEnabled ? <Mic size={15} /> : <MicOff size={15} />}
-            {voiceEnabled ? 'Voz Coach ON' : 'Voz OFF'}
-          </button>
-        </div>
-
-        {/* Botón de Test Rápido de Bocina */}
-        <button
-          onClick={() => boxAudio.testSound()}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            padding: '6px 12px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '11px',
-            fontWeight: '700',
-            background: 'var(--bg-surface)',
-            color: 'var(--text-secondary)',
-            border: '1px solid var(--border-subtle)',
-            transition: 'all var(--transition-fast)'
-          }}
-          title="Probar sonido y volumen del reloj"
-        >
-          <Radio size={14} style={{ color: 'var(--brand-pink)' }} />
-          <span>Probar Bocina 🔊</span>
-        </button>
-      </div>
-
-      {/* Mode Selector Tabs */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(4, 1fr)',
-        gap: '6px',
-        background: 'var(--bg-secondary)',
-        padding: '4px',
-        borderRadius: 'var(--radius-md)',
-        border: '1px solid var(--border-subtle)'
-      }}>
-        {[
-          { id: 'fortime', label: 'FOR TIME' },
-          { id: 'amrap', label: 'AMRAP' },
-          { id: 'emom', label: 'EMOM' },
-          { id: 'tabata', label: 'TABATA' }
-        ].map(m => {
-          const active = mode === m.id;
-          return (
-            <button
-              key={m.id}
-              onClick={() => {
-                setMode(m.id);
-                resetTimer();
-              }}
-              style={{
-                padding: '8px 4px',
-                borderRadius: 'var(--radius-sm)',
-                fontSize: '11px',
-                fontWeight: '800',
-                letterSpacing: '0.04em',
-                background: active ? 'var(--brand-gradient)' : 'transparent',
-                color: active ? '#ffffff' : 'var(--text-secondary)',
-                boxShadow: active ? 'var(--brand-gradient-glow)' : 'none',
-                transition: 'all var(--transition-fast)'
-              }}
-            >
-              {m.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Main Timer Display Board */}
-      <div style={{
-        background: 'radial-gradient(circle at 50% 30%, #1a1428 0%, #0d0d14 80%)',
-        borderRadius: 'var(--radius-lg)',
-        border: isPrep 
-          ? '2px solid var(--brand-pink)' 
-          : mode === 'tabata' && !isTabataWork 
-            ? '2px solid var(--brand-lilac)' 
-            : '1px solid var(--border-subtle)',
-        padding: '28px 16px',
+    <div
+      className="animate-fade-in"
+      style={{
+        background: '#ffffff',
+        border: '1.5px solid #e2e8f0',
+        borderRadius: '22px',
+        padding: compact ? '16px 14px' : '20px 16px',
+        boxShadow: '0 10px 30px rgba(15, 23, 42, 0.06)',
         display: 'flex',
         flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: '14px',
-        position: 'relative',
-        boxShadow: isRunning ? 'var(--shadow-glow-pink)' : 'var(--shadow-md)',
-        transition: 'all 0.3s ease'
-      }}>
-
-        {/* Status Badge */}
-        <div style={{
-          fontSize: '13px',
-          fontWeight: '800',
-          letterSpacing: '0.15em',
-          textTransform: 'uppercase',
-          padding: '4px 14px',
-          borderRadius: 'var(--radius-full)',
-          background: isPrep 
-            ? 'rgba(255, 45, 120, 0.25)' 
-            : mode === 'tabata' 
-              ? (isTabataWork ? 'rgba(255, 45, 120, 0.25)' : 'rgba(168, 85, 247, 0.25)')
-              : 'rgba(255, 255, 255, 0.08)',
-          color: isPrep 
-            ? 'var(--brand-pink)' 
-            : mode === 'tabata' 
-              ? (isTabataWork ? 'var(--brand-pink-hover)' : 'var(--brand-lilac-light)') 
-              : 'var(--text-secondary)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px'
-        }}>
-          {isPrep && <Sparkles size={14} className="animate-pulse" />}
-          {isPrep 
-            ? `PREPARADOS: ${prepSeconds}s` 
-            : mode === 'tabata' 
-              ? (isTabataWork ? `TRABAJO • RONDA ${tabataRound}/8` : `DESCANSO • RONDA ${tabataRound}/8`)
-              : mode === 'emom' 
-                ? `MINUTO ${Math.floor(seconds / 60) + 1} DE ${targetMinutes}`
-                : mode === 'amrap' 
-                  ? `AMRAP ${targetMinutes} MIN` 
-                  : 'FOR TIME'}
-        </div>
-
-        {/* Digital Time Numbers */}
-        <div style={{
-          fontFamily: 'monospace, var(--font-heading)',
-          fontSize: isPrep ? '86px' : '72px',
-          fontWeight: '900',
-          letterSpacing: '0.04em',
-          lineHeight: 1,
-          color: isPrep 
-            ? 'var(--brand-pink)' 
-            : mode === 'tabata' && !isTabataWork 
-              ? 'var(--brand-lilac-light)' 
-              : '#ffffff',
-          textShadow: isPrep 
-            ? '0 0 25px rgba(255, 45, 120, 0.6)' 
-            : '0 0 20px rgba(255, 45, 120, 0.35)',
-          transition: 'all 0.15s ease'
-        }}>
-          {isPrep ? (
-            prepSeconds
-          ) : mode === 'fortime' ? (
-            formatTime(seconds)
-          ) : mode === 'amrap' ? (
-            formatTime(remainingSeconds)
-          ) : mode === 'emom' ? (
-            `${(60 - (seconds % 60) === 60 ? '00' : (60 - (seconds % 60)).toString().padStart(2, '0'))}s`
-          ) : (
-            `${tabataIntervalSeconds.toString().padStart(2, '0')}s`
-          )}
-        </div>
-
-        {/* Sub-info details (EMOM tiempo acumulado) */}
-        {mode === 'emom' && !isPrep && (
-          <div style={{ fontSize: '13px', color: 'var(--text-secondary)', fontWeight: '600' }}>
-            Tiempo Total Transcurrido: <span style={{ color: 'var(--text-primary)', fontWeight: '800' }}>{formatTime(seconds)}</span>
-          </div>
-        )}
-
-        {/* AMRAP Round Counter */}
-        {mode === 'amrap' && (
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '14px',
-            marginTop: '4px',
-            padding: '8px 16px',
-            borderRadius: 'var(--radius-full)',
-            background: 'var(--bg-surface)',
-            border: '1px solid var(--border-subtle)'
-          }}>
-            <span style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-secondary)' }}>
-              Rondas Completadas:
-            </span>
-            <button
-              onClick={() => setCompletedRounds(r => Math.max(0, r - 1))}
-              style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Minus size={14} />
-            </button>
-            <span style={{ fontSize: '20px', fontWeight: '800', fontFamily: 'var(--font-heading)', color: 'var(--brand-pink)' }}>
-              {completedRounds}
-            </span>
-            <button
-              onClick={() => {
-                setCompletedRounds(r => r + 1);
-                boxAudio.playCountdownBeep(950);
+        gap: '16px',
+        color: '#09090b'
+      }}
+    >
+      {/* Cabecera estilo referencia invertida (Fondo blanco, acento lila del logo) */}
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                background: LILAC_PRIMARY,
+                color: '#ffffff',
+                fontSize: '11px',
+                fontWeight: '900',
+                letterSpacing: '0.04em',
+                padding: '4px 10px',
+                borderRadius: '999px',
+                textTransform: 'uppercase'
               }}
-              style={{ width: '28px', height: '28px', borderRadius: '50%', background: 'var(--brand-gradient)', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             >
-              <Plus size={14} />
-            </button>
+              {badgeText}
+            </span>
+            <span
+              style={{
+                fontSize: '12.5px',
+                fontWeight: '900',
+                color: '#09090b',
+                letterSpacing: '0.03em',
+                textTransform: 'uppercase',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {blockContext?.blockTitle || (mode === 'amrap' ? 'MOTOR METABÓLICO' : 'CRONÓMETRO DEL BOX')}
+            </span>
           </div>
-        )}
 
-        {/* Botón para finalizar For Time de forma triunfal */}
-        {mode === 'fortime' && isRunning && !isPrep && (
+          <span style={{ fontSize: '11.5px', color: '#52525b', fontWeight: '600' }}>
+            Programado por {blockContext?.coachName || 'Head Coach'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
           <button
-            onClick={handleFinishForTime}
+            type="button"
+            onClick={() => setSoundEnabled(s => !s)}
+            title={soundEnabled ? 'Silenciar bocina' : 'Activar bocina'}
             style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '10px',
+              background: soundEnabled ? LILAC_SOFT : '#f8fafc',
+              border: `1px solid ${soundEnabled ? LILAC_BORDER : '#e2e8f0'}`,
+              color: soundEnabled ? LILAC_PRIMARY : '#64748b',
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
-              padding: '10px 20px',
-              borderRadius: 'var(--radius-full)',
-              background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-              color: '#ffffff',
-              fontSize: '13px',
-              fontWeight: '800',
-              letterSpacing: '0.04em',
-              boxShadow: '0 4px 15px rgba(16, 185, 129, 0.4)',
-              marginTop: '4px'
+              justifyContent: 'center'
             }}
           >
-            <CheckCircle size={18} />
-            ¡PARAR CRONO Y REGISTRAR TIEMPO!
+            {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
-        )}
 
-        {/* Main Controls: Start/Pause/Reset */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '10px' }}>
           <button
-            onClick={resetTimer}
+            type="button"
+            onClick={() => setVoiceEnabled(v => !v)}
+            title={voiceEnabled ? 'Voz activada' : 'Voz desactivada'}
+            style={{
+              width: '36px',
+              height: '36px',
+              borderRadius: '10px',
+              background: voiceEnabled ? LILAC_SOFT : '#f8fafc',
+              border: `1px solid ${voiceEnabled ? LILAC_BORDER : '#e2e8f0'}`,
+              color: voiceEnabled ? LILAC_PRIMARY : '#64748b',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            {voiceEnabled ? <Mic size={16} /> : <MicOff size={16} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => resetTimer()}
             title="Reiniciar reloj"
             style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '50%',
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
-              color: 'var(--text-secondary)',
+              width: '36px',
+              height: '36px',
+              borderRadius: '10px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              color: '#09090b',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'all var(--transition-fast)'
+              justifyContent: 'center'
             }}
           >
-            <RotateCcw size={18} />
-          </button>
-
-          <button
-            onClick={isRunning ? handlePause : handleStart}
-            title={isRunning ? 'Pausar' : 'Iniciar cuenta atrás'}
-            style={{
-              width: '64px',
-              height: '64px',
-              borderRadius: '50%',
-              background: isRunning ? 'var(--bg-surface-elevated)' : 'var(--brand-gradient)',
-              border: isRunning ? '2px solid var(--brand-pink)' : 'none',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: isRunning ? 'none' : 'var(--brand-gradient-glow)',
-              transition: 'all var(--transition-fast)',
-              transform: 'scale(1.05)'
-            }}
-          >
-            {isRunning ? <Pause size={26} /> : <Play size={26} style={{ marginLeft: '3px' }} />}
+            <RotateCcw size={16} />
           </button>
         </div>
       </div>
 
-      {/* Ajustes de Preparación y Minutos */}
-      {!isRunning && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          {/* Selector de segundos de preparación previa */}
-          <div style={{
-            background: 'var(--bg-secondary)',
-            borderRadius: 'var(--radius-md)',
-            padding: '12px 14px',
-            border: '1px solid var(--border-subtle)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between'
-          }}>
-            <span style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-secondary)' }}>
-              CUENTA ATRÁS PREVIA:
+      {/* Selector de modo cuando no viene bloqueado por un preset de ejercicio concreto */}
+      {!isRunning && !workoutContextData && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, 1fr)',
+            gap: '4px',
+            background: '#f8fafc',
+            padding: '4px',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0'
+          }}
+        >
+          {[
+            { id: 'fortime', label: 'FOR TIME' },
+            { id: 'amrap', label: 'AMRAP' },
+            { id: 'emom', label: 'EMOM' },
+            { id: 'tabata', label: 'TABATA' }
+          ].map(m => {
+            const active = mode === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setMode(m.id);
+                  resetTimer();
+                }}
+                style={{
+                  padding: '7px 4px',
+                  borderRadius: '8px',
+                  fontSize: '10.5px',
+                  fontWeight: '800',
+                  background: active ? LILAC_PRIMARY : 'transparent',
+                  color: active ? '#ffffff' : '#52525b'
+                }}
+              >
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Anillo circular SVG central (blanco / negro / lila) */}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', padding: '6px 0' }}>
+        <div style={{ position: 'relative', width: '216px', height: '216px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <svg width="216" height="216" viewBox="0 0 216 216" style={{ transform: 'rotate(-90deg)' }}>
+            <circle
+              cx="108"
+              cy="108"
+              r={RING_RADIUS}
+              fill="none"
+              stroke="#EDE9FE"
+              strokeWidth="10"
+            />
+            <circle
+              cx="108"
+              cy="108"
+              r={RING_RADIUS}
+              fill="none"
+              stroke={LILAC_PRIMARY}
+              strokeWidth="10"
+              strokeLinecap="round"
+              strokeDasharray={RING_CIRC}
+              strokeDashoffset={ringOffset}
+              style={{ transition: 'stroke-dashoffset 0.35s linear' }}
+            />
+          </svg>
+
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
+              pointerEvents: 'none'
+            }}
+          >
+            <span
+              style={{
+                fontSize: '10.5px',
+                fontWeight: '900',
+                letterSpacing: '0.12em',
+                color: LILAC_PRIMARY,
+                textTransform: 'uppercase',
+                marginBottom: '2px'
+              }}
+            >
+              {centerStatusLabel}
             </span>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              {[
-                { sec: 10, label: '10s' },
-                { sec: 5, label: '5s' },
-                { sec: 3, label: '3s' }
-              ].map(opt => (
+
+            <span
+              style={{
+                fontSize: '50px',
+                fontWeight: '900',
+                color: '#09090b',
+                lineHeight: 1.05,
+                letterSpacing: '-0.02em',
+                fontVariantNumeric: 'tabular-nums',
+                fontFamily: 'var(--font-heading), ui-sans-serif, sans-serif'
+              }}
+            >
+              {mainTimeStr}
+            </span>
+
+            <span
+              style={{
+                fontSize: '11.5px',
+                fontWeight: '700',
+                color: '#52525b',
+                marginTop: '4px',
+                letterSpacing: '0.04em'
+              }}
+            >
+              {subCapLabel}
+            </span>
+          </div>
+        </div>
+
+        {/* Píldora central de rondas */}
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '7px 16px',
+            borderRadius: '999px',
+            background: LILAC_SOFT,
+            border: `1px solid ${LILAC_BORDER}`,
+            fontSize: '11.5px',
+            fontWeight: '900',
+            color: '#09090b',
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase'
+          }}
+        >
+          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: LILAC_PRIMARY }} />
+          <span>RONDAS COMPLETADAS: {completedRounds}</span>
+        </div>
+      </div>
+
+      {/* Tarjeta "Entrenamiento del bloque" integrada (si existe bloque o PDF importado) */}
+      {blockContext && (blockContext.exercises?.length > 0 || blockContext.objective) && (
+        <div
+          style={{
+            background: '#ffffff',
+            border: '1.5px solid #e2e8f0',
+            borderRadius: '16px',
+            padding: '14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span style={{ fontSize: '14.5px', fontWeight: '900', color: '#09090b' }}>
+              Entrenamiento del bloque
+            </span>
+            <span
+              style={{
+                fontSize: '10.5px',
+                fontWeight: '900',
+                padding: '2px 9px',
+                borderRadius: '8px',
+                background: LILAC_SOFT,
+                border: `1px solid ${LILAC_BORDER}`,
+                color: LILAC_PRIMARY
+              }}
+            >
+              {blockContext.rxLabel || 'RX'}
+            </span>
+          </div>
+
+          {/* Selector rápido de bloques si estamos en la pestaña Timer con un entreno PDF importado */}
+          {!workoutContextData && blockContext.sections?.length > 1 && (
+            <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
+              {blockContext.sections.map((sec, idx) => (
                 <button
-                  key={opt.sec}
-                  onClick={() => {
-                    setPrepDuration(opt.sec);
-                    setPrepSeconds(opt.sec);
-                  }}
+                  key={idx}
+                  type="button"
+                  onClick={() => setSelectedImportSectionIdx(idx)}
                   style={{
                     padding: '4px 10px',
-                    borderRadius: 'var(--radius-sm)',
-                    fontSize: '11px',
-                    fontWeight: '700',
-                    background: prepDuration === opt.sec ? 'var(--brand-purple)' : 'var(--bg-surface)',
-                    color: prepDuration === opt.sec ? '#ffffff' : 'var(--text-primary)',
-                    border: '1px solid var(--border-subtle)'
+                    borderRadius: '999px',
+                    fontSize: '10.5px',
+                    fontWeight: '800',
+                    whiteSpace: 'nowrap',
+                    background: idx === selectedImportSectionIdx ? LILAC_PRIMARY : '#f8fafc',
+                    color: idx === selectedImportSectionIdx ? '#ffffff' : '#475569',
+                    border: idx === selectedImportSectionIdx ? 'none' : '1px solid #e2e8f0'
                   }}
                 >
-                  {opt.label}
+                  {sec.name}
                 </button>
               ))}
             </div>
-          </div>
+          )}
 
-          {/* Preset Minutes for AMRAP / EMOM */}
-          {(mode === 'amrap' || mode === 'emom') && (
-            <div style={{
-              background: 'var(--bg-secondary)',
-              borderRadius: 'var(--radius-md)',
-              padding: '14px',
-              border: '1px solid var(--border-subtle)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px'
-            }}>
-              <span style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-secondary)' }}>
-                DURACIÓN TOTAL (MINUTOS):
-              </span>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                {[10, 12, 15, 18, 20, 24, 30].map(mins => (
-                  <button
-                    key={mins}
-                    onClick={() => {
-                      setTargetMinutes(mins);
-                      setRemainingSeconds(mins * 60);
-                    }}
+          {blockContext.exercises?.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {blockContext.exercises.slice(0, 8).map((ex, idx) => {
+                const { badge, title, meta } = splitExerciseDisplay(ex, idx);
+                return (
+                  <div
+                    key={idx}
                     style={{
-                      flex: 1,
-                      padding: '8px 2px',
-                      borderRadius: 'var(--radius-sm)',
-                      fontSize: '12px',
-                      fontWeight: '700',
-                      background: targetMinutes === mins ? 'var(--brand-gradient)' : 'var(--bg-surface)',
-                      color: targetMinutes === mins ? '#ffffff' : 'var(--text-primary)',
-                      border: targetMinutes === mins ? 'none' : '1px solid var(--border-subtle)'
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      background: '#f8f7fc',
+                      border: '1px solid #ede9fe',
+                      borderRadius: '10px',
+                      padding: '9px 11px'
                     }}
                   >
-                    {mins}'
-                  </button>
-                ))}
-              </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      <span
+                        style={{
+                          fontSize: '12px',
+                          fontWeight: '900',
+                          color: LILAC_PRIMARY,
+                          background: '#ffffff',
+                          border: `1px solid ${LILAC_BORDER}`,
+                          borderRadius: '7px',
+                          padding: '2px 7px',
+                          flexShrink: 0
+                        }}
+                      >
+                        {badge}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '12.5px',
+                          fontWeight: '700',
+                          color: '#09090b',
+                          lineHeight: 1.35
+                        }}
+                      >
+                        {title}
+                      </span>
+                    </div>
+
+                    {meta && (
+                      <span
+                        style={{
+                          fontSize: '11.5px',
+                          fontWeight: '700',
+                          color: '#52525b',
+                          textAlign: 'right',
+                          flexShrink: 0
+                        }}
+                      >
+                        {meta}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
+
+          {blockContext.objective && (
+            <p style={{ fontSize: '12px', color: '#475569', margin: 0, lineHeight: 1.4 }}>
+              <strong style={{ color: '#09090b' }}>Objetivo:</strong> {blockContext.objective}
+            </p>
+          )}
         </div>
+      )}
+
+      {/* Ajustes rápidos cuando está parado */}
+      {!isRunning && !isPrep && (mode === 'amrap' || mode === 'emom') && !workoutContextData && (
+        <div
+          style={{
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: '12px',
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px'
+          }}
+        >
+          <span style={{ fontSize: '10.5px', fontWeight: '800', color: '#52525b', textTransform: 'uppercase' }}>
+            Duración ({targetMinutes} min) y cuenta previa ({prepDuration}s):
+          </span>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            {[8, 10, 12, 15, 20].map(mins => (
+              <button
+                key={mins}
+                type="button"
+                onClick={() => {
+                  setTargetMinutes(mins);
+                  setRemainingSeconds(mins * 60);
+                }}
+                style={{
+                  flex: 1,
+                  padding: '6px 4px',
+                  borderRadius: '8px',
+                  fontSize: '11.5px',
+                  fontWeight: '800',
+                  background: targetMinutes === mins ? LILAC_PRIMARY : '#ffffff',
+                  color: targetMinutes === mins ? '#ffffff' : '#09090b',
+                  border: '1px solid #e2e8f0'
+                }}
+              >
+                {mins}&apos;
+              </button>
+            ))}
+            {[0, 3, 10].map(p => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setPrepDuration(p);
+                  setPrepSeconds(p);
+                }}
+                style={{
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  fontSize: '11px',
+                  fontWeight: '800',
+                  background: prepDuration === p ? '#09090b' : '#ffffff',
+                  color: prepDuration === p ? '#ffffff' : '#52525b',
+                  border: '1px solid #e2e8f0'
+                }}
+              >
+                {p === 0 ? 'Directo' : `${p}s`}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Botón triunfal For Time */}
+      {mode === 'fortime' && isRunning && !isPrep && (
+        <button
+          type="button"
+          onClick={handleFinishForTime}
+          style={{
+            width: '100%',
+            padding: '11px',
+            borderRadius: '12px',
+            background: '#10b981',
+            color: '#ffffff',
+            fontSize: '13px',
+            fontWeight: '900',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px'
+          }}
+        >
+          <CheckCircle size={17} />
+          <span>¡Finalizar y Registrar Tiempo!</span>
+        </button>
+      )}
+
+      {/* Barra inferior de controles (+1 Ronda | Iniciar / Pausar) */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '10px' }}>
+        <button
+          type="button"
+          onClick={() => {
+            setCompletedRounds(r => r + 1);
+            boxAudio.playCountdownBeep(960);
+          }}
+          style={{
+            padding: '13px 10px',
+            borderRadius: '14px',
+            background: '#ffffff',
+            border: '1.5px solid #cbd5e1',
+            color: '#09090b',
+            fontSize: '13.5px',
+            fontWeight: '900',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '7px'
+          }}
+        >
+          <PlusCircle size={17} color={LILAC_PRIMARY} />
+          <span>+1 Ronda</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={isRunning ? handlePause : handleStartOrResume}
+          style={{
+            padding: '13px 12px',
+            borderRadius: '14px',
+            background: LILAC_PRIMARY,
+            color: '#ffffff',
+            fontSize: '14px',
+            fontWeight: '900',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '7px',
+            boxShadow: '0 6px 18px rgba(112, 40, 216, 0.28)'
+          }}
+        >
+          {isRunning ? <Pause size={17} /> : <Play size={17} fill="#ffffff" />}
+          <span>{isRunning ? 'Pausar' : 'Iniciar'}</span>
+        </button>
+      </div>
+
+      {/* Botón Siguiente para avanzar entre bloques encadenados */}
+      {onNextBlock && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsRunning(false);
+            setIsPrep(false);
+            onNextBlock();
+          }}
+          style={{
+            width: '100%',
+            padding: '13px 14px',
+            borderRadius: '14px',
+            background: LILAC_SOFT,
+            border: `1.5px solid ${LILAC_PRIMARY}`,
+            color: LILAC_PRIMARY,
+            fontSize: '13.5px',
+            fontWeight: '900',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px'
+          }}
+        >
+          <span>Siguiente{nextBlockLabel ? `: ${nextBlockLabel}` : ' bloque'}</span>
+          <ChevronRight size={17} />
+        </button>
       )}
     </div>
   );

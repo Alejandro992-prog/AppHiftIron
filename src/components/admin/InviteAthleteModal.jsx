@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Mail, UserPlus, Check, Send, Flame, Dumbbell, Tag, Calendar, RefreshCw, Users } from 'lucide-react';
+import { X, Mail, UserPlus, Check, Send, Flame, Dumbbell, Tag, Calendar, RefreshCw, Users, Copy, Sparkles } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { membershipService } from '../../services/membershipService';
 import { groupService } from '../../services/groupService';
@@ -34,6 +34,7 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
 
   // Success state when created
   const [createdAthlete, setCreatedAthlete] = useState(null);
+  const [copiedAccessLink, setCopiedAccessLink] = useState(false);
 
   // Cargar las tarifas y grupos creados al abrir el modal
   useEffect(() => {
@@ -99,18 +100,20 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) return;
+    const isCompetitors = zone === 'competitors';
+    if (!email.trim()) return;
+    if (!isCompetitors && !name.trim()) return;
 
     setIsLoading(true);
     setErrorMsg(null);
     try {
       const newAthlete = await addAthlete(
-        name.trim(), 
+        isCompetitors ? '' : name.trim(), 
         email.trim(), 
         zone, 
-        focus,
-        selectedPlanId || null,
-        subscriptionRenewalDate || null,
+        isCompetitors ? 'Halterofilia & WODs' : focus,
+        isCompetitors ? null : (selectedPlanId || null),
+        isCompetitors ? null : (subscriptionRenewalDate || null),
         selectedGroupId || null
       );
       setCreatedAthlete(newAthlete);
@@ -255,34 +258,114 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
           {!createdAthlete ? (
             /* Form to Invite & Assign Membership */
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {/* Full Name */}
+              {/* Selector de Entorno Aislado (Competidores solo Email vs Gimnasio) */}
               <div>
                 <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
-                  NOMBRE COMPLETO DEL CLIENTE/A *
+                  ENTORNO DE ALTA *
                 </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ej: Daniel Sánchez, Elena Ramos..."
-                  required
-                  style={{
-                    width: '100%',
-                    background: '#ffffff',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '10px 12px',
-                    fontSize: '13px',
-                    color: 'var(--text-primary)',
-                    outline: 'none'
-                  }}
-                />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZone('competitors');
+                      setFocus('Halterofilia & WODs');
+                    }}
+                    style={{
+                      padding: '10px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: zone === 'competitors' ? '2px solid #7028D8' : '1px solid var(--border-subtle)',
+                      background: zone === 'competitors' ? '#f3eeff' : '#ffffff',
+                      color: zone === 'competitors' ? '#7028D8' : 'var(--text-secondary)',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Flame size={15} color={zone === 'competitors' ? '#7028D8' : 'var(--text-muted)'} />
+                    <span>Competidores</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZone('traditional');
+                      setFocus('Hipertrofia & Fuerza');
+                    }}
+                    style={{
+                      padding: '10px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: zone === 'traditional' ? '2px solid #7028D8' : '1px solid var(--border-subtle)',
+                      background: zone === 'traditional' ? '#f3eeff' : '#ffffff',
+                      color: zone === 'traditional' ? '#7028D8' : 'var(--text-secondary)',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Dumbbell size={15} color={zone === 'traditional' ? '#7028D8' : 'var(--text-muted)'} />
+                    <span>Gimnasio</span>
+                  </button>
+                </div>
               </div>
+
+              {zone === 'competitors' && (
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: '#f3eeff',
+                  border: '1px solid #ddd6fe',
+                  fontSize: '11.5px',
+                  color: '#4c1d95',
+                  lineHeight: 1.4
+                }}>
+                  <Sparkles size={15} color="#7028D8" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>
+                    <strong>Alta rápida Competidores:</strong> solo necesitas su correo. Se enviará automáticamente su enlace de acceso y deberá completar su onboarding personal obligatorio al entrar antes de desbloquear la app.
+                  </span>
+                </div>
+              )}
+
+              {/* Full Name (Solo necesario en alta manual de Gimnasio) */}
+              {zone !== 'competitors' && (
+                <div>
+                  <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
+                    NOMBRE COMPLETO DEL CLIENTE/A *
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ej: Daniel Sánchez, Elena Ramos..."
+                    required
+                    style={{
+                      width: '100%',
+                      background: '#ffffff',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '10px 12px',
+                      fontSize: '13px',
+                      color: 'var(--text-primary)',
+                      outline: 'none'
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Email Address */}
               <div>
                 <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
-                  CORREO ELECTRÓNICO (RECIBIRÁ EL ENLACE DE ACCESO) *
+                  CORREO ELECTRÓNICO (RECIBIRÁ EL ENLACE DE DESCARGA/ACCESO) *
                 </label>
                 <div style={{
                   display: 'flex',
@@ -313,7 +396,8 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
                 </div>
               </div>
 
-              {/* Selector de Tarifa Previamente Creada */}
+              {/* Selector de Tarifa Previamente Creada (Solo Gimnasio manual) */}
+              {zone !== 'competitors' && (
               <div style={{
                 background: 'var(--bg-secondary)',
                 border: '1px solid var(--border-subtle)',
@@ -394,8 +478,10 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
                   </div>
                 )}
               </div>
+              )}
 
-              {/* Fecha de Cobro / Renovación de Suscripción (Requerimiento 1) */}
+              {/* Fecha de Cobro / Renovación de Suscripción (Solo Gimnasio manual) */}
+              {zone !== 'competitors' && (
               <div>
                 <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '6px' }}>
                   <Calendar size={13} color="var(--brand-purple)" />
@@ -423,6 +509,7 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
                   Día en que se le pasará el cobro de la cuota o vencerá el período actual del atleta.
                 </span>
               </div>
+              )}
 
               {/* Grupo de Alumnos (Requerimiento 3) */}
               <div>
@@ -458,67 +545,8 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
                 </span>
               </div>
 
-              {/* Membership Zone */}
-              <div>
-                <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
-                  ZONA ASIGNADA
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZone('competitors');
-                      setFocus(prev => prev.includes('Hipertrofia') ? 'Halterofilia & WODs' : prev);
-                    }}
-                    style={{
-                      padding: '10px',
-                      borderRadius: 'var(--radius-sm)',
-                      border: zone === 'competitors' ? '2px solid var(--brand-purple)' : '1px solid var(--border-subtle)',
-                      background: zone === 'competitors' ? 'var(--brand-purple-tint)' : '#ffffff',
-                      color: zone === 'competitors' ? 'var(--brand-purple)' : 'var(--text-secondary)',
-                      fontSize: '12px',
-                      fontWeight: '800',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    <Flame size={15} color={zone === 'competitors' ? 'var(--brand-purple)' : 'var(--text-muted)'} />
-                    <span>Competidor</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZone('traditional');
-                      setFocus(prev => prev.includes('WODs') ? 'Hipertrofia & Fuerza' : prev);
-                    }}
-                    style={{
-                      padding: '10px',
-                      borderRadius: 'var(--radius-sm)',
-                      border: zone === 'traditional' ? '2px solid var(--brand-purple)' : '1px solid var(--border-subtle)',
-                      background: zone === 'traditional' ? 'var(--brand-purple-tint)' : '#ffffff',
-                      color: zone === 'traditional' ? 'var(--brand-purple)' : 'var(--text-secondary)',
-                      fontSize: '12px',
-                      fontWeight: '800',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    <Dumbbell size={15} color={zone === 'traditional' ? 'var(--brand-purple)' : 'var(--text-muted)'} />
-                    <span>Gimnasio</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Objective / Focus */}
+              {/* Objective / Focus (Solo Gimnasio manual) */}
+              {zone !== 'competitors' && (
               <div>
                 <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
                   ENFOQUE O NOTA INICIAL
@@ -540,6 +568,7 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
                   }}
                 />
               </div>
+              )}
 
               {/* Error Message */}
               {errorMsg && (
@@ -627,15 +656,44 @@ export default function InviteAthleteModal({ isOpen, onClose }) {
                   <strong>{createdAthlete.email}</strong>
                 </div>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-primary)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Tarifa asignada:</span>
-                  <strong style={{ color: 'var(--brand-purple)' }}>{createdAthlete.membership || currentSelectedPlan?.name || 'Tarifa Asignada'}</strong>
+                  <span style={{ color: 'var(--text-muted)' }}>Entorno asignado:</span>
+                  <strong style={{ color: 'var(--brand-purple)' }}>
+                    {createdAthlete.accessZones?.includes('competitors') ? '⚡ Competidores (Onboarding pendiente)' : createdAthlete.membership || 'Gimnasio'}
+                  </strong>
                 </div>
-                <div style={{ fontSize: '12.5px', color: 'var(--text-primary)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Renovación:</span>
-                  <strong style={{ color: '#059669' }}>Automática (configurable)</strong>
-                </div>
+                {createdAthlete.accessLink && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', background: '#ffffff', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {createdAthlete.accessLink}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(createdAthlete.accessLink);
+                        setCopiedAccessLink(true);
+                        setTimeout(() => setCopiedAccessLink(false), 2000);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        fontSize: '11px',
+                        fontWeight: '800',
+                        color: '#7028D8',
+                        flexShrink: 0
+                      }}
+                    >
+                      <Copy size={12} />
+                      <span>{copiedAccessLink ? '¡Copiado!' : 'Copiar enlace'}</span>
+                    </button>
+                  </div>
+                )}
                 <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '6px', lineHeight: '1.4' }}>
-                  🔒 <em>El cliente ha recibido un correo electrónico para crear su contraseña y comenzar a utilizar la aplicación inmediatamente con su tarifa activa.</em>
+                  🔒 <em>
+                    {createdAthlete.accessZones?.includes('competitors')
+                      ? 'Se ha enviado un correo automático con el enlace de acceso/descarga. Al entrar completará su onboarding obligatorio antes de usar la app.'
+                      : 'El cliente ha recibido un correo electrónico para crear su contraseña y comenzar a utilizar la aplicación.'}
+                  </em>
                 </p>
               </div>
 

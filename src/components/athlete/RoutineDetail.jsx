@@ -358,9 +358,172 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
       )}
 
       {/* =====================================================================
-          FORMATO FICHA IRON PROGRAM (EXACTO AL PNG IMPORTADO + CRONO POR BLOQUE)
+          MODO VENTANA: PDF ENMARCADO (1..3 PARTES) + CRONOS ENCADENADOS
          ===================================================================== */}
-      {(workout?.timerSettings?.layout === 'iron_card' || sections.some(s => s.blockType === 'iron_card')) ? (
+      {(workout?.timerSettings?.layout === 'window_framed' || workout?.timerSettings?.importMode === 'window') ? (
+        <div
+          className="animate-fade-in"
+          style={{
+            background: '#ffffff',
+            borderRadius: '20px',
+            padding: '16px',
+            border: '1.5px solid #e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.05)'
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <span style={{ fontSize: '10.5px', fontWeight: '900', color: '#7028D8', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+              MODO VENTANA · {workout.zone === 'competitors' ? 'COMPETIDORES' : 'GIMNASIO'}
+            </span>
+            <h1 style={{ fontSize: '21px', fontWeight: '900', color: '#09090b', margin: 0, lineHeight: 1.2 }}>
+              {workout.title}
+            </h1>
+            {workout.timerSettings?.coachName && (
+              <span style={{ fontSize: '12px', color: '#52525b', fontWeight: '600' }}>
+                Programado por {workout.timerSettings.coachName}
+              </span>
+            )}
+          </div>
+
+          {isCompetitorWorkout && todayEntry && (
+            <CompetitorAdaptationCard
+              todayEntry={todayEntry}
+              onEditTest={openReadinessModal}
+              variant="compact"
+            />
+          )}
+
+          {/* Marcos de las partes PDF (1, 2 o 3 ranuras) con escudo anti-copia */}
+          {Array.isArray(workout.timerSettings?.windowParts) && workout.timerSettings.windowParts.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {workout.timerSettings.windowParts.map((part) => {
+                const isLinkedToCurrent = String(currentSection?.subtitle || '').includes(`${part.partIndex}`);
+                return (
+                  <div
+                    key={part.partIndex}
+                    onContextMenu={(e) => e.preventDefault()}
+                    style={{
+                      background: '#ffffff',
+                      border: isLinkedToCurrent ? '2px solid #7028D8' : '1.5px solid #ddd6fe',
+                      borderRadius: '16px',
+                      padding: '10px',
+                      boxShadow: isLinkedToCurrent ? '0 8px 20px rgba(112, 40, 216, 0.14)' : '0 2px 8px rgba(15, 23, 42, 0.04)',
+                      userSelect: 'none',
+                      WebkitTouchCallout: 'none'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', padding: '0 4px' }}>
+                      <span style={{
+                        fontSize: '11px',
+                        fontWeight: '900',
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        background: isLinkedToCurrent ? '#7028D8' : '#f3eeff',
+                        color: isLinkedToCurrent ? '#ffffff' : '#7028D8'
+                      }}>
+                        {part.title || `Parte ${part.partIndex}`}
+                      </span>
+                      {part.fileName && (
+                        <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '600' }}>
+                          {part.fileName}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {(part.pages || [])
+                        .filter(
+                          (pageUrl) =>
+                            typeof pageUrl === 'string' &&
+                            /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(pageUrl)
+                        )
+                        .map((pageUrl, pIdx) => (
+                        <div
+                          key={pIdx}
+                          style={{
+                            borderRadius: '12px',
+                            overflow: 'hidden',
+                            border: '1px solid #e2e8f0',
+                            background: '#ffffff'
+                          }}
+                        >
+                          <img
+                            src={pageUrl}
+                            alt={`Parte ${part.partIndex} página ${pIdx + 1}`}
+                            draggable={false}
+                            onContextMenu={(e) => e.preventDefault()}
+                            style={{
+                              width: '100%',
+                              height: 'auto',
+                              display: 'block',
+                              pointerEvents: 'none',
+                              userSelect: 'none'
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Selector de cronómetros encadenados por bloque/ejercicio */}
+          {sections.length > 0 && (
+            <>
+              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
+                {sections.map((sec, idx) => {
+                  const isAct = idx === activeGroupIndex;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveGroupIndex(idx)}
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: '999px',
+                        fontSize: '11.5px',
+                        fontWeight: '900',
+                        whiteSpace: 'nowrap',
+                        background: isAct ? '#7028D8' : '#f3eeff',
+                        color: isAct ? '#ffffff' : '#7028D8',
+                        border: isAct ? 'none' : '1px solid #ddd6fe',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {idx + 1}. {sec.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {currentSection && (
+                <BoxTimer
+                  key={`window-block-${activeGroupIndex}`}
+                  initialPreset={currentSection.groupTimer}
+                  workoutContextData={{
+                    blockTitle: currentSection.name,
+                    coachName: workout.timerSettings?.coachName || 'Head Coach',
+                    rxLabel: workout.zone === 'competitors' ? 'RX' : 'FIT',
+                    objective: currentSection.callout?.text || currentSection.subtitle || '',
+                    exercises: currentSection.exercises || []
+                  }}
+                  onNextBlock={handleNextGroup}
+                  nextBlockLabel={
+                    activeGroupIndex < sections.length - 1
+                      ? sections[activeGroupIndex + 1]?.name
+                      : 'Finalizar entrenamiento'
+                  }
+                />
+              )}
+            </>
+          )}
+        </div>
+      ) : (workout?.timerSettings?.layout === 'iron_card' || sections.some(s => s.blockType === 'iron_card')) ? (
         <div
           className="animate-fade-in"
           style={{
@@ -468,6 +631,18 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
                   <InlineBlockTimer
                     groupTimer={sec.groupTimer}
                     accentColor={blockColor}
+                    blockTitle={sec.name}
+                    exercises={sec.exercises || []}
+                    coachName={workout.timerSettings?.coachName || 'Head Coach'}
+                    objective={sec.callout?.text || sec.subtitle || ''}
+                    onNextBlock={
+                      sIdx < sections.length - 1
+                        ? () => setActiveGroupIndex(sIdx + 1)
+                        : undefined
+                    }
+                    nextBlockLabel={
+                      sIdx < sections.length - 1 ? sections[sIdx + 1]?.name : ''
+                    }
                   />
                 )}
 

@@ -368,7 +368,7 @@ export default function CoachWebPortal({
         { id: 'overview', label: 'Panel General', icon: LayoutDashboard, badge: null },
         { id: 'planner', label: 'Planificador Semanal', icon: Calendar, badge: '7 Días' },
         { id: 'routines', label: 'Catálogo de Rutinas', icon: Dumbbell, badge: `${workouts.length}` },
-        { id: 'importer', label: 'Importador PNG / Word / PDF', icon: UploadCloud, badge: 'PNG/PDF' }
+        { id: 'importer', label: 'Importador de entrenamientos', icon: UploadCloud, badge: '2 Modos' }
       ]
     },
     {
@@ -419,8 +419,8 @@ export default function CoachWebPortal({
       subtitle: 'Explora, previsualiza y diseña nuevas sesiones estructuradas por bloques o formato clásico.'
     },
     importer: {
-      title: 'Importador de Fichas PNG, Word y PDF',
-      subtitle: 'Sube tus entrenamientos en PNG (1 o varias partes a la vez), ajusta el cronómetro por bloque y publícalos en el mismo formato para el alumno.'
+      title: 'Importador de entrenamientos',
+      subtitle: 'Modo ventana (PDF enmarcado + cronómetros encadenados) o Modo lectura de documento con Gemini IA en hasta 3 partes opcionales.'
     },
     athletes: {
       title: 'Directorio de Alumnos, Altas y Renovaciones',

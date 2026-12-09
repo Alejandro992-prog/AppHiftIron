@@ -1,10 +1,12 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { 
   fetchAthletesFromSupabase, 
   loginWithSupabaseAuth,
   logoutSupabaseAuth,
   fetchAthleteProfile,
   registerAthleteInSupabaseAuth,
+  registerGymTrialInSupabase,
+  completeCompetitorOnboardingInSupabase,
   deleteAthleteFromSupabase,
   fetchConsentsFromSupabase,
   upsertConsentsInSupabase,
@@ -19,6 +21,57 @@ import { safeLogger } from '../utils/validators';
 
 const AuthContext = createContext();
 
+/**
+ * Calcula el estado de la prueba gratuita de 15 días en Gimnasio.
+ * Al expirar (día 15+), isExpired pasa a true para bloquear acceso hasta integrar pasarela de pago.
+ */
+export function computeGymTrialState(user, subscription = null, nowMs = Date.now()) {
+  if (!user || user.role === 'admin' || user.isPreviewMode) {
+    return { isTrial: false, isExpired: false, daysRemaining: null, daysElapsed: 0, trialEndsAt: null };
+  }
+
+  if (subscription?.status === 'active' && (subscription?.plan?.price_cents ?? 0) > 0) {
+    return { isTrial: false, isExpired: false, daysRemaining: null, daysElapsed: 0, trialEndsAt: null };
+  }
+
+  const billingStatus = user.billingStatus || 'active';
+
+  if (billingStatus === 'expired' || billingStatus === 'past_due' || billingStatus === 'cancelled') {
+    return { isTrial: true, isExpired: true, daysRemaining: 0, daysElapsed: 15, trialEndsAt: user.trialEndsAt || null };
+  }
+
+  if (billingStatus === 'active' && !user.trialEndsAt) {
+    return { isTrial: false, isExpired: false, daysRemaining: null, daysElapsed: 0, trialEndsAt: null };
+  }
+
+  const fallbackOriginStr = user.trialStartedAt || user.createdAt || null;
+  const startMs = fallbackOriginStr ? Date.parse(fallbackOriginStr) : null;
+  const endMs = user.trialEndsAt
+    ? Date.parse(user.trialEndsAt)
+    : startMs && !Number.isNaN(startMs)
+      ? startMs + 15 * 86400000
+      : null;
+
+  // Fail-secure: si está en modo trial pero no hay fechas verificables, bloquear hasta confirmar perfil real
+  if (!endMs || Number.isNaN(endMs)) {
+    return { isTrial: true, isExpired: true, daysRemaining: 0, daysElapsed: 15, trialEndsAt: null };
+  }
+
+  const diffMs = endMs - nowMs;
+  const isExpired = diffMs <= 0;
+  const daysRemaining = isExpired ? 0 : Math.max(1, Math.ceil(diffMs / 86400000));
+  const originMs = startMs && !Number.isNaN(startMs) ? startMs : endMs - 15 * 86400000;
+  const daysElapsed = Math.max(0, Math.min(15, Math.floor((nowMs - originMs) / 86400000)));
+
+  return {
+    isTrial: true,
+    isExpired,
+    daysRemaining,
+    daysElapsed,
+    trialEndsAt: new Date(endMs).toISOString()
+  };
+}
+
 export function AuthProvider({ children }) {
   // Lista de atletas sincronizados desde Supabase
   const [athletes, setAthletes] = useState([]);
@@ -29,8 +82,9 @@ export function AuthProvider({ children }) {
   // Estado de carga inicial mientras se verifica la sesión en Supabase Auth
   const [isLoadingAuth, setIsLoadingAuth] = useState(() => Boolean(isSupabaseConfigured && supabase));
 
-  // Modo de recuperación de contraseña (activado por enlace con hash recovery)
+  // Modo de recuperación de contraseña y enlace de invitación
   const [isRecoveryMode, setIsRecoveryMode] = useState(() => initialAuthFlowType === 'recovery');
+  const [isInviteFlow] = useState(() => initialAuthFlowType === 'invite');
 
   // Sesión de coach original cuando se previsualiza la app como alumno
   const [coachSessionUser, setCoachSessionUser] = useState(null);
@@ -122,7 +176,12 @@ export function AuthProvider({ children }) {
           ? ['competitors', 'traditional']
           : (Array.isArray(profile.accessZones) ? profile.accessZones : ['traditional']),
         subscriptionRenewalDate: profile.subscriptionRenewalDate || null,
-        groupId: profile.groupId || null
+        groupId: profile.groupId || null,
+        onboardingCompleted: isStrictAdmin ? true : profile.onboardingCompleted !== false,
+        billingStatus: isStrictAdmin ? 'active' : (profile.billingStatus || 'active'),
+        trialStartedAt: profile.trialStartedAt || null,
+        trialEndsAt: profile.trialEndsAt || null,
+        createdAt: profile.createdAt || null
       };
     }
 
@@ -130,6 +189,7 @@ export function AuthProvider({ children }) {
       ? sessionUser.app_metadata.access_zones
       : ['traditional'];
 
+    const isCompetitorFallback = verifiedZones.includes('competitors') && !verifiedZones.includes('traditional');
     return {
       id: sessionUser.id,
       email: sessionUser.email,
@@ -143,7 +203,11 @@ export function AuthProvider({ children }) {
         : (isStrictAdmin ? 'Head Coach & Administrador' : (sessionUser.app_metadata?.membership || 'Atleta Hift Box')),
       accessZones: isStrictAdmin ? ['competitors', 'traditional'] : verifiedZones,
       avatar: isSuperAdminEmail ? 'JP' : (isStrictAdmin ? 'HC' : (sessionUser.user_metadata?.avatar || 'A')),
-      focus: isStrictAdmin ? 'Gestión Global del Box' : (sessionUser.user_metadata?.focus || '')
+      focus: isSuperAdminEmail ? 'Gestión Global del Box' : (sessionUser.user_metadata?.focus || ''),
+      onboardingCompleted: isStrictAdmin ? true : (isCompetitorFallback ? false : true),
+      billingStatus: isStrictAdmin ? 'active' : (isCompetitorFallback ? 'active' : 'trial'),
+      trialStartedAt: null,
+      trialEndsAt: null
     };
   };
 
@@ -248,10 +312,10 @@ export function AuthProvider({ children }) {
     };
   };
 
-  // Alta de nuevo atleta mediante invitación criptográfica oficial de Supabase Auth con asignación directa de tarifa
-  const addAthlete = async (name, email = '', membershipZone = 'traditional', focus = 'Musculación General', planId = null, subscriptionRenewalDate = null, groupId = null) => {
-    const cleanName = name.trim();
-    const cleanEmail = email.trim().toLowerCase();
+  // Alta de nuevo atleta mediante invitación criptográfica oficial de Supabase Auth
+  const addAthlete = async (name = '', email = '', membershipZone = 'traditional', focus = 'Musculación General', planId = null, subscriptionRenewalDate = null, groupId = null) => {
+    const cleanName = (name || '').trim();
+    const cleanEmail = (email || '').trim().toLowerCase();
     if (!cleanEmail) {
       throw new Error('El correo electrónico es obligatorio para generar la invitación.');
     }
@@ -267,8 +331,8 @@ export function AuthProvider({ children }) {
       }
     }
 
-    const assignedZones = selectedPlan?.access_zones || (membershipZone === 'competitors' ? ['competitors', 'traditional'] : ['traditional']);
-    const isCompetitor = assignedZones.includes('competitors');
+    const isCompetitor = membershipZone === 'competitors' || Boolean(selectedPlan?.access_zones?.includes('competitors'));
+    const assignedZones = isCompetitor ? ['competitors'] : ['traditional'];
     const assignedMembership = selectedPlan?.name || (isCompetitor ? 'CrossFit Competitors' : 'Gimnasio Fitness');
 
     const res = await registerAthleteInSupabaseAuth({
@@ -306,6 +370,41 @@ export function AuthProvider({ children }) {
       safeLogger.error('Error registrando atleta:', res.error);
       throw new Error(res.error || 'No se pudo crear la invitación para el atleta.');
     }
+  };
+
+  // Autorregistro público en entorno Gimnasio con trial de 15 días
+  const registerGymTrial = async (payload) => {
+    const res = await registerGymTrialInSupabase(payload);
+    if (res.success && res.user) {
+      setCurrentUser(res.user);
+      const userConsent = await fetchConsentsFromSupabase(res.user.id);
+      if (userConsent) {
+        setConsents(prev => ({ ...prev, [res.user.id]: userConsent }));
+      }
+    }
+    return res;
+  };
+
+  // Finalización de onboarding obligatorio para Competidores
+  const completeCompetitorOnboarding = async (payload) => {
+    if (!currentUser?.id) {
+      return { success: false, error: 'Sesión no iniciada.' };
+    }
+    const res = await completeCompetitorOnboardingInSupabase(currentUser.id, payload, {
+      requirePassword: isInviteFlow
+    });
+    if (res.success) {
+      setCurrentUser(prev => ({
+        ...prev,
+        ...(res.profile || {}),
+        onboardingCompleted: true
+      }));
+      const userConsent = await fetchConsentsFromSupabase(currentUser.id);
+      if (userConsent) {
+        setConsents(prev => ({ ...prev, [currentUser.id]: userConsent }));
+      }
+    }
+    return res;
   };
 
   // Actualizar fecha de cobro / renovación de un alumno
@@ -434,6 +533,25 @@ export function AuthProvider({ children }) {
   });
 
   const isEffectiveAdmin = currentUser?.role === 'admin' || Boolean(coachSessionUser);
+
+  const userEnvironment = useMemo(() => {
+    if (!currentUser) return null;
+    if (isEffectiveAdmin && !currentUser.isPreviewMode) return 'all';
+    const zones = Array.isArray(currentUser.accessZones) ? currentUser.accessZones : ['traditional'];
+    if (zones.includes('competitors') && !zones.includes('traditional')) return 'competitors';
+    if (zones.includes('traditional') && !zones.includes('competitors')) return 'traditional';
+    return zones.includes('competitors') ? 'competitors' : 'traditional';
+  }, [currentUser, isEffectiveAdmin]);
+
+  const requiresCompetitorOnboarding = useMemo(() => {
+    if (!currentUser || isEffectiveAdmin || currentUser.isPreviewMode) return false;
+    if (userEnvironment !== 'competitors') return false;
+    return currentUser.onboardingCompleted === false;
+  }, [currentUser, isEffectiveAdmin, userEnvironment]);
+
+  const gymTrialState = useMemo(() => {
+    return computeGymTrialState(currentUser, currentSubscription);
+  }, [currentUser, currentSubscription]);
 
   // RGPD & LOPDGDD Consents helpers
   const getUserConsents = (userId = currentUser?.id) => {
@@ -588,12 +706,18 @@ export function AuthProvider({ children }) {
       isAuthenticated: !!currentUser,
       isAdmin: isEffectiveAdmin,
       isImpersonatingAthlete: Boolean(coachSessionUser),
+      userEnvironment,
+      requiresCompetitorOnboarding,
+      gymTrialState,
+      isInviteFlow,
       revertToCoach,
       canAccessZone,
       currentSubscription,
       refreshSubscription,
       consumeSession,
       loginWithCredentials,
+      registerGymTrial,
+      completeCompetitorOnboarding,
       loginAsAthlete,
       logout,
       addAthlete,

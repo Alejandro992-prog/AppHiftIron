@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS public.athletes (
     injuries TEXT,
     subscription_renewal_date DATE,
     group_id UUID REFERENCES public.groups(id) ON DELETE SET NULL,
+    onboarding_completed BOOLEAN DEFAULT FALSE,
+    trial_started_at TIMESTAMPTZ,
+    trial_ends_at TIMESTAMPTZ,
+    billing_status TEXT DEFAULT 'active' CHECK (billing_status IN ('trial', 'active', 'expired', 'past_due', 'cancelled')),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -54,7 +58,7 @@ CREATE TABLE IF NOT EXISTS public.workouts (
     sections JSONB NOT NULL DEFAULT '[]'::jsonb,
     view_mode TEXT DEFAULT 'structured' CHECK (view_mode IN ('structured', 'classic')),
     classic_content TEXT,
-    timer_settings JSONB DEFAULT '{}'::jsonb,
+    timer_settings JSONB DEFAULT '{}'::jsonb CHECK (timer_settings IS NULL OR (jsonb_typeof(timer_settings) = 'object' AND pg_column_size(timer_settings) < 2500000)),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -182,6 +186,54 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, auth, pg_temp STABLE;
 
 -- ============================================================================
+-- 12b. FUNCIÓN AUXILIAR: ACCESO ACTIVO POR ENTORNO (AISLAMIENTO + ONBOARDING + TRIAL)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.has_active_zone_access(p_zone TEXT)
+RETURNS BOOLEAN AS $$
+DECLARE
+  v_zones JSONB;
+  v_onboarding BOOLEAN;
+  v_billing TEXT;
+  v_trial_ends TIMESTAMPTZ;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RETURN FALSE;
+  END IF;
+
+  IF public.is_admin() THEN
+    RETURN TRUE;
+  END IF;
+
+  SELECT access_zones, COALESCE(onboarding_completed, FALSE), COALESCE(billing_status, 'active'), trial_ends_at
+    INTO v_zones, v_onboarding, v_billing, v_trial_ends
+  FROM public.athletes
+  WHERE id = auth.uid();
+
+  IF NOT FOUND THEN
+    RETURN FALSE;
+  END IF;
+
+  IF NOT (COALESCE(v_zones, '[]'::jsonb) ? p_zone) THEN
+    RETURN FALSE;
+  END IF;
+
+  IF NOT v_onboarding THEN
+    RETURN FALSE;
+  END IF;
+
+  IF v_billing = 'active' THEN
+    RETURN TRUE;
+  END IF;
+
+  IF v_billing = 'trial' AND v_trial_ends IS NOT NULL AND v_trial_ends > NOW() THEN
+    RETURN TRUE;
+  END IF;
+
+  RETURN FALSE;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, auth, pg_temp STABLE;
+
+-- ============================================================================
 -- 13. SEGURIDAD: PREVENCIÓN DE ENUMERACIÓN DE EMAILS
 -- ============================================================================
 -- Se elimina cualquier función pública que permita a usuarios anónimos resolver
@@ -213,13 +265,28 @@ BEGIN
     NEW.subscription_renewal_date := OLD.subscription_renewal_date;
     NEW.group_id                  := OLD.group_id;
     NEW.created_at                := OLD.created_at;
-  -- En INSERT: forzar rol 'athlete' y zona base 'traditional'
+    NEW.billing_status            := OLD.billing_status;
+    NEW.trial_started_at          := OLD.trial_started_at;
+    NEW.trial_ends_at             := OLD.trial_ends_at;
+
+    IF COALESCE(OLD.onboarding_completed, FALSE) = TRUE THEN
+      NEW.onboarding_completed := TRUE;
+    ELSIF COALESCE(NEW.onboarding_completed, FALSE) = TRUE THEN
+      IF char_length(trim(coalesce(NEW.name, ''))) < 2 OR char_length(trim(coalesce(NEW.phone, ''))) < 6 THEN
+        RAISE EXCEPTION 'Debes completar nombre y teléfono válidos para finalizar el onboarding.';
+      END IF;
+    END IF;
+  -- En INSERT: forzar rol 'athlete', entorno tradicional y trial de 15 días
   ELSIF TG_OP = 'INSERT' THEN
     NEW.role                      := 'athlete';
     NEW.access_zones              := '["traditional"]'::jsonb;
-    NEW.membership                := 'Fitness & Musculación General';
+    NEW.membership                := 'Gimnasio Trial 15 Días';
     NEW.subscription_renewal_date := NULL;
     NEW.group_id                  := NULL;
+    NEW.billing_status            := 'trial';
+    NEW.trial_started_at          := NOW();
+    NEW.trial_ends_at             := NOW() + INTERVAL '15 days';
+    NEW.onboarding_completed      := FALSE;
   END IF;
 
   NEW.updated_at := NOW();
@@ -376,20 +443,46 @@ CREATE TRIGGER tr_prevent_direct_athlete_delete
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 DECLARE
-  v_is_admin   BOOLEAN := (NEW.raw_app_meta_data->>'role') = 'admin';
-  v_zones      JSONB   := COALESCE(NEW.raw_app_meta_data->'access_zones', '["traditional"]'::jsonb);
-  v_membership TEXT    := COALESCE(NEW.raw_app_meta_data->>'membership', 'Fitness & Box General');
-  v_name       TEXT    := LEFT(COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'name'), ''), split_part(NEW.email, '@', 1)), 100);
+  v_is_admin      BOOLEAN := (NEW.raw_app_meta_data->>'role') = 'admin';
+  v_is_competitor BOOLEAN := (
+    NEW.invited_at IS NOT NULL
+    OR (COALESCE(NEW.raw_app_meta_data->'access_zones', '[]'::jsonb) ? 'competitors')
+  );
+  v_zones         JSONB;
+  v_membership    TEXT;
+  v_name          TEXT    := LEFT(COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'name'), ''), split_part(NEW.email, '@', 1)), 100);
+  v_phone         TEXT    := LEFT(NULLIF(TRIM(NEW.raw_user_meta_data->>'phone'), ''), 30);
+  v_experience    TEXT    := LEFT(NULLIF(TRIM(NEW.raw_user_meta_data->>'experience'), ''), 50);
+  v_focus         TEXT;
+  v_onboarding    BOOLEAN;
+  v_billing       TEXT;
+  v_trial_start   TIMESTAMPTZ;
+  v_trial_end     TIMESTAMPTZ;
 BEGIN
-  -- Validar formato de access_zones
-  IF jsonb_typeof(v_zones) <> 'array'
-     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(v_zones) z WHERE z NOT IN ('traditional', 'competitors')) THEN
-    v_zones := '["traditional"]'::jsonb;
-  END IF;
-
   IF v_is_admin THEN
-    v_membership := 'Head Coach & Administrador';
-    v_zones := '["competitors", "traditional"]'::jsonb;
+    v_zones       := '["competitors", "traditional"]'::jsonb;
+    v_membership  := 'Head Coach & Administrador';
+    v_focus       := 'Gestión Global del Box';
+    v_onboarding  := TRUE;
+    v_billing     := 'active';
+    v_trial_start := NULL;
+    v_trial_end   := NULL;
+  ELSIF v_is_competitor THEN
+    v_zones       := '["competitors"]'::jsonb;
+    v_membership  := 'CrossFit Competitors';
+    v_focus       := 'Halterofilia & WODs';
+    v_onboarding  := FALSE;
+    v_billing     := 'active';
+    v_trial_start := NULL;
+    v_trial_end   := NULL;
+  ELSE
+    v_zones       := '["traditional"]'::jsonb;
+    v_membership  := 'Gimnasio (Prueba 15 Días)';
+    v_focus       := LEFT(COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'focus'), ''), 'Hipertrofia & Fuerza'), 100);
+    v_onboarding  := (char_length(trim(coalesce(NEW.raw_user_meta_data->>'name', ''))) >= 2 AND char_length(trim(coalesce(v_phone, ''))) >= 6);
+    v_billing     := 'trial';
+    v_trial_start := NOW();
+    v_trial_end   := NOW() + INTERVAL '15 days';
   END IF;
 
   INSERT INTO public.athletes (
@@ -401,7 +494,13 @@ BEGIN
     membership,
     access_zones,
     avatar,
-    focus
+    focus,
+    phone,
+    experience,
+    onboarding_completed,
+    billing_status,
+    trial_started_at,
+    trial_ends_at
   ) VALUES (
     NEW.id,
     NEW.email,
@@ -411,7 +510,13 @@ BEGIN
     v_membership,
     v_zones,
     CASE WHEN v_is_admin THEN 'HC' ELSE UPPER(LEFT(split_part(NEW.email, '@', 1), 2)) END,
-    CASE WHEN v_is_admin THEN 'Gestión Global del Box' ELSE 'Entrenamiento General' END
+    v_focus,
+    v_phone,
+    v_experience,
+    v_onboarding,
+    v_billing,
+    v_trial_start,
+    v_trial_end
   )
   ON CONFLICT (id) DO UPDATE SET
     email = EXCLUDED.email,
@@ -435,6 +540,7 @@ CREATE TRIGGER on_auth_user_created
 -- ============================================================================
 -- 16. ACTIVAR ROW LEVEL SECURITY (RLS) EN TODAS LAS TABLAS
 -- ============================================================================
+ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.athletes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workouts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.weekly_athlete_plans ENABLE ROW LEVEL SECURITY;
@@ -455,16 +561,7 @@ DROP POLICY IF EXISTS "Public access for workouts" ON public.workouts;
 DROP POLICY IF EXISTS "workouts_read" ON public.workouts;
 CREATE POLICY "workouts_read" ON public.workouts
   FOR SELECT TO authenticated USING (
-    public.is_admin()
-    OR zone = 'traditional'
-    OR (
-      zone = 'competitors' 
-      AND EXISTS (
-        SELECT 1 FROM public.athletes 
-        WHERE id = auth.uid() 
-        AND access_zones ? 'competitors'
-      )
-    )
+    public.has_active_zone_access(zone)
   );
 
 DROP POLICY IF EXISTS "workouts_admin_manage" ON public.workouts;
@@ -476,12 +573,7 @@ DROP POLICY IF EXISTS "Public access for box_weekly_schedules" ON public.box_wee
 DROP POLICY IF EXISTS "box_schedule_read" ON public.box_weekly_schedules;
 CREATE POLICY "box_schedule_read" ON public.box_weekly_schedules
   FOR SELECT TO authenticated USING (
-    public.is_admin()
-    OR EXISTS (
-      SELECT 1 FROM public.athletes 
-      WHERE id = auth.uid() 
-      AND access_zones ? 'competitors'
-    )
+    public.has_active_zone_access('competitors')
   );
 
 DROP POLICY IF EXISTS "box_schedule_admin_manage" ON public.box_weekly_schedules;
@@ -506,11 +598,38 @@ DROP POLICY IF EXISTS "athletes_delete" ON public.athletes;
 CREATE POLICY "athletes_delete" ON public.athletes
   FOR DELETE TO authenticated USING (public.is_admin());
 
+-- C2. GRUPOS DE ALUMNOS (Mínimo privilegio: solo su propio grupo o Admin)
+DROP POLICY IF EXISTS "groups_read" ON public.groups;
+CREATE POLICY "groups_read" ON public.groups
+  FOR SELECT TO authenticated USING (
+    public.is_admin()
+    OR EXISTS (
+      SELECT 1 FROM public.athletes a
+      WHERE a.id = auth.uid()
+        AND a.group_id = public.groups.id
+    )
+  );
+
+DROP POLICY IF EXISTS "groups_admin_manage" ON public.groups;
+CREATE POLICY "groups_admin_manage" ON public.groups
+  FOR ALL TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
 -- D. PLANES ASIGNADOS POR ATLETA
 DROP POLICY IF EXISTS "Public access for weekly_athlete_plans" ON public.weekly_athlete_plans;
 DROP POLICY IF EXISTS "weekly_plans_select" ON public.weekly_athlete_plans;
 CREATE POLICY "weekly_plans_select" ON public.weekly_athlete_plans
-  FOR SELECT TO authenticated USING (athlete_id = auth.uid() OR public.is_admin());
+  FOR SELECT TO authenticated USING (
+    public.is_admin()
+    OR (
+      athlete_id = auth.uid()
+      AND (
+        public.has_active_zone_access('competitors')
+        OR public.has_active_zone_access('traditional')
+      )
+    )
+  );
 
 DROP POLICY IF EXISTS "weekly_plans_admin_manage" ON public.weekly_athlete_plans;
 CREATE POLICY "weekly_plans_admin_manage" ON public.weekly_athlete_plans
@@ -610,17 +729,7 @@ CREATE POLICY "reservations_insert" ON public.reservations
       athlete_id = auth.uid() 
       AND reservation_date >= CURRENT_DATE 
       AND status = 'confirmed'
-      AND (
-        zone = 'traditional'
-        OR (
-          zone = 'competitors'
-          AND EXISTS (
-            SELECT 1 FROM public.athletes 
-            WHERE id = auth.uid() 
-            AND access_zones ? 'competitors'
-          )
-        )
-      )
+      AND public.has_active_zone_access(zone)
     )
   );
 
@@ -637,17 +746,7 @@ CREATE POLICY "reservations_update" ON public.reservations
       athlete_id = auth.uid()
       AND reservation_date >= CURRENT_DATE
       AND status IN ('confirmed', 'cancelled')
-      AND (
-        zone = 'traditional'
-        OR (
-          zone = 'competitors'
-          AND EXISTS (
-            SELECT 1 FROM public.athletes 
-            WHERE id = auth.uid() 
-            AND access_zones ? 'competitors'
-          )
-        )
-      )
+      AND public.has_active_zone_access(zone)
     )
   );
 
@@ -658,6 +757,7 @@ CREATE POLICY "reservations_delete" ON public.reservations
 -- ============================================================================
 -- 18. REVOCAR PRIVILEGIOS AL ROL ANÓNIMO EN TABLAS PRIVADAS (DEFENSA EN PROFUNDIDAD)
 -- ============================================================================
+REVOKE ALL ON public.groups FROM anon;
 REVOKE ALL ON public.athletes FROM anon;
 REVOKE ALL ON public.workouts FROM anon;
 REVOKE ALL ON public.box_weekly_schedules FROM anon;
@@ -671,6 +771,8 @@ REVOKE ALL ON public.completed_exercises FROM anon;
 
 -- Revocar funciones RPC críticas a anon y authenticated
 REVOKE EXECUTE ON FUNCTION public.is_admin() FROM anon;
+REVOKE ALL ON FUNCTION public.has_active_zone_access(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.has_active_zone_access(TEXT) TO authenticated;
 REVOKE ALL ON FUNCTION public.promote_user_to_admin(TEXT) FROM anon, authenticated;
 REVOKE ALL ON FUNCTION public.delete_own_account() FROM anon;
 REVOKE ALL ON FUNCTION public.admin_delete_athlete(UUID) FROM anon;
@@ -755,6 +857,29 @@ DO $$ BEGIN
   ALTER TABLE public.reservations VALIDATE CONSTRAINT reservations_chk;
 EXCEPTION WHEN OTHERS THEN
   NULL;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'groups_len_check'
+  ) THEN
+    ALTER TABLE public.groups
+      ADD CONSTRAINT groups_len_check
+      CHECK (
+        char_length(name) <= 100
+        AND char_length(coalesce(description, '')) <= 500
+        AND char_length(coalesce(color, '')) <= 30
+      );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'workouts_classic_content_len_check'
+  ) THEN
+    ALTER TABLE public.workouts
+      ADD CONSTRAINT workouts_classic_content_len_check
+      CHECK (classic_content IS NULL OR char_length(classic_content) <= 20000);
+  END IF;
 END $$;
 
 -- ============================================================================
@@ -1165,7 +1290,7 @@ BEGIN
 
     -- Asegurar perfil con rol 'admin' en public.athletes
     INSERT INTO public.athletes (
-      id, email, username, name, role, membership, access_zones, avatar, focus
+      id, email, username, name, role, membership, access_zones, avatar, focus, onboarding_completed, billing_status
     ) VALUES (
       v_superadmin_id,
       'jx.pedrosa@gmail.com',
@@ -1175,13 +1300,17 @@ BEGIN
       'Superadministrador & Head Coach',
       '["competitors", "traditional"]'::jsonb,
       'JP',
-      'Superadministración Global del Box'
+      'Superadministración Global del Box',
+      true,
+      'active'
     )
     ON CONFLICT (id) DO UPDATE SET
       role = 'admin',
       name = 'J. Pedrosa (Superadmin)',
       membership = 'Superadministrador & Head Coach',
       access_zones = '["competitors", "traditional"]'::jsonb,
+      onboarding_completed = true,
+      billing_status = 'active',
       avatar = 'JP',
       updated_at = NOW();
   END IF;

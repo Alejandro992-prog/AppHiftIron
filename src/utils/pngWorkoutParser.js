@@ -236,12 +236,6 @@ export async function parseWorkoutFromImages(files = [], onProgress = null) {
     throw new Error('Debes iniciar sesión como Head Coach para usar la lectura con IA.');
   }
 
-  const { data: sessionData } = await supabase.auth.getSession();
-  const accessToken = sessionData?.session?.access_token;
-  if (!accessToken) {
-    throw new Error('Tu sesión de Coach ha expirado. Vuelve a iniciar sesión.');
-  }
-
   if (onProgress) onProgress(15, `Preparando ${fileList.length} imagen(es) de alta nitidez...`);
 
   const encodedImages = [];
@@ -254,6 +248,31 @@ export async function parseWorkoutFromImages(files = [], onProgress = null) {
     }
   }
 
+  return parseWorkoutFromEncodedImages(encodedImages, onProgress, fileList.length);
+}
+
+/**
+ * Envía imágenes JPEG/PNG ya codificadas (desde archivos de imagen o páginas PDF rasterizadas)
+ * al endpoint seguro POST /api/parse-workout-image (Gemini Vision IA).
+ */
+export async function parseWorkoutFromEncodedImages(encodedImages = [], onProgress = null, partCount = null) {
+  const list = Array.isArray(encodedImages) ? encodedImages : [];
+  if (list.length === 0) {
+    throw new Error('No hay láminas para analizar.');
+  }
+  if (list.length > MAX_IMAGE_FILES) {
+    throw new Error(`Puedes enviar un máximo de ${MAX_IMAGE_FILES} imágenes por entrenamiento.`);
+  }
+  if (!supabase) {
+    throw new Error('Debes iniciar sesión como Head Coach para usar la lectura con IA.');
+  }
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+  if (!accessToken) {
+    throw new Error('Tu sesión de Coach ha expirado. Vuelve a iniciar sesión.');
+  }
+
   if (onProgress) onProgress(50, 'Analizando bloques, colores y ejercicios con Gemini Vision IA...');
 
   const response = await fetch('/api/parse-workout-image', {
@@ -262,7 +281,7 @@ export async function parseWorkoutFromImages(files = [], onProgress = null) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${accessToken}`
     },
-    body: JSON.stringify({ images: encodedImages })
+    body: JSON.stringify({ images: list })
   });
 
   let payload = null;
@@ -332,7 +351,9 @@ export async function parseWorkoutFromImages(files = [], onProgress = null) {
     throw new Error('No se detectaron bloques de entrenamiento en las imágenes subidas.');
   }
 
-  if (onProgress) onProgress(100, '¡Ficha PNG leída con éxito por Gemini Vision!');
+  if (onProgress) onProgress(100, '¡Ficha leída con éxito por Gemini Vision!');
+
+  const countLabel = partCount || list.length;
 
   return {
     id: generateSecureId('wod'),
@@ -347,8 +368,8 @@ export async function parseWorkoutFromImages(files = [], onProgress = null) {
     level: 'Personalizado',
     description: sanitizeText(
       sessionMeta
-        ? `${sessionMeta} · Importado con Gemini Vision IA (${fileList.length} ${fileList.length === 1 ? 'parte' : 'partes'}).`
-        : `Importado con Gemini Vision IA (${fileList.length} ${fileList.length === 1 ? 'parte' : 'partes'}).`,
+        ? `${sessionMeta} · Importado con Gemini Vision IA (${countLabel} ${countLabel === 1 ? 'parte' : 'partes'}).`
+        : `Importado con Gemini Vision IA (${countLabel} ${countLabel === 1 ? 'parte' : 'partes'}).`,
       500
     ),
     viewMode: 'structured',
@@ -356,6 +377,7 @@ export async function parseWorkoutFromImages(files = [], onProgress = null) {
     timerSettings: {
       enabled: false,
       layout: 'iron_card',
+      importMode: 'document_read',
       brandHeader,
       sessionMeta,
       footerNote

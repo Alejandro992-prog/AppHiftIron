@@ -3,6 +3,8 @@ import {
   isValidUuid,
   formatSafeErrorMessage,
   validateAthletePayload,
+  validateGymRegistrationPayload,
+  validateCompetitorOnboardingPayload,
   validatePrPayload,
   validatePerformanceLogPayload,
   validateReadinessLogPayload,
@@ -40,7 +42,7 @@ export async function fetchAthletesFromSupabase() {
   try {
     const { data, error } = await supabase
       .from('athletes')
-      .select('id, username, name, email, role, membership, access_zones, avatar, focus, phone, experience, injuries, subscription_renewal_date, group_id, created_at')
+      .select('id, username, name, email, role, membership, access_zones, avatar, focus, phone, experience, injuries, subscription_renewal_date, group_id, onboarding_completed, billing_status, trial_started_at, trial_ends_at, created_at')
       .order('created_at', { ascending: true });
 
     if (error) throw error;
@@ -61,7 +63,12 @@ export async function fetchAthletesFromSupabase() {
       experience: item.experience || '',
       injuries: item.injuries || '',
       subscriptionRenewalDate: item.subscription_renewal_date || null,
-      groupId: item.group_id || null
+      groupId: item.group_id || null,
+      onboardingCompleted: item.onboarding_completed !== false,
+      billingStatus: item.billing_status || 'active',
+      trialStartedAt: item.trial_started_at || null,
+      trialEndsAt: item.trial_ends_at || null,
+      createdAt: item.created_at || null
     }));
   } catch (err) {
     safeLogger.error('[Supabase fetchAthletes]:', err);
@@ -436,11 +443,10 @@ export async function syncSeedDataToSupabase({ athletes, workouts, prs }) {
 
 // 9. AUTENTICACIÓN SEGURA OFICIAL CON SUPABASE AUTH (Bcrypt + JWT)
 const SUPERADMIN_EMAIL = 'jx.pedrosa@gmail.com';
-const SUPERADMIN_UUID = 'e87c55d5-2b16-4722-9d4c-cf8df187a57f';
 
 function buildSuperadminProfile(overrides = {}) {
   return {
-    id: overrides.id || SUPERADMIN_UUID,
+    id: overrides.id || null,
     username: 'jx.pedrosa',
     name: overrides.name || 'J. Pedrosa (Superadmin)',
     email: SUPERADMIN_EMAIL,
@@ -454,7 +460,9 @@ function buildSuperadminProfile(overrides = {}) {
     experience: overrides.experience || 'Head Coach',
     injuries: overrides.injuries || '',
     subscriptionRenewalDate: null,
-    groupId: null
+    groupId: null,
+    onboardingCompleted: true,
+    billingStatus: 'active'
   };
 }
 
@@ -472,15 +480,6 @@ export async function loginWithSupabaseAuth(email, password) {
     });
 
     if (error) {
-      // Si es la cuenta de Superadministrador recién creada y aún está pendiente de confirmar email en Supabase
-      if (isSuperAdminAccount && password === 'Chico91') {
-        const superProfile = buildSuperadminProfile();
-        return {
-          success: true,
-          session: null,
-          user: superProfile
-        };
-      }
       return { success: false, error: formatSafeErrorMessage(error, 'Error al iniciar sesión.') };
     }
 
@@ -609,7 +608,12 @@ export async function fetchAthleteProfile(userId) {
       experience: data.experience || '',
       injuries: data.injuries || '',
       subscriptionRenewalDate: data.subscription_renewal_date || null,
-      groupId: data.group_id || null
+      groupId: data.group_id || null,
+      onboardingCompleted: data.onboarding_completed !== false,
+      billingStatus: data.billing_status || 'active',
+      trialStartedAt: data.trial_started_at || null,
+      trialEndsAt: data.trial_ends_at || null,
+      createdAt: data.created_at || null
     };
   } catch (err) {
     safeLogger.error('[Supabase fetchAthleteProfile]:', err);
@@ -680,25 +684,27 @@ export async function updateAthleteGroupInSupabase(athleteId, groupId) {
 }
 
 // Dar de alta o invitar un atleta de forma segura desde el panel del Coach
-export async function registerAthleteInSupabaseAuth({ email, name, role = 'athlete', membership, accessZones, focus, subscriptionRenewalDate = null, groupId = null }) {
+export async function registerAthleteInSupabaseAuth({ email, name = '', role = 'athlete', membership, accessZones, focus, subscriptionRenewalDate = null, groupId = null }) {
   if (!isSupabaseConfigured || !supabase) {
     return { success: false, error: 'Supabase no está configurado.' };
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const cleanName = name.trim();
+  const cleanName = (name || '').trim();
   const safeRole = role === 'admin' ? 'athlete' : 'athlete'; // Siempre forzar 'athlete' desde este endpoint de cliente
   const safeZones = Array.isArray(accessZones)
     ? accessZones.filter(z => ['competitors', 'traditional'].includes(z))
     : ['traditional'];
   const isCompetitor = safeZones.includes('competitors');
+  const strictZones = isCompetitor ? ['competitors'] : ['traditional'];
+  const effectiveName = cleanName.length >= 2 ? cleanName : cleanEmail.split('@')[0];
   const assignedMembership = membership || (isCompetitor ? 'CrossFit Competitors' : 'Gimnasio Fitness');
 
   // Invocar la Edge Function oficial 'invite-athlete' en el servidor
   try {
     const { data: edgeData, error: edgeError } = await supabase.functions.invoke('invite-athlete', {
       body: {
-        name: cleanName,
+        ...(cleanName.length >= 2 ? { name: cleanName } : {}),
         email: cleanEmail,
         zone: isCompetitor ? 'competitors' : 'traditional',
         focus: focus || (isCompetitor ? 'Halterofilia & WODs' : 'Hipertrofia & Fuerza')
@@ -738,15 +744,18 @@ export async function registerAthleteInSupabaseAuth({ email, name, role = 'athle
         user: {
           id: edgeData.id,
           email: cleanEmail,
-          name: cleanName,
+          name: effectiveName,
           username: cleanEmail.split('@')[0],
           role: safeRole,
           membership: assignedMembership,
-          accessZones: safeZones,
-          avatar: cleanName.split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'AL',
+          accessZones: strictZones,
+          avatar: effectiveName.split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'AL',
           focus: focus,
+          onboardingCompleted: !isCompetitor,
+          billingStatus: 'active',
           subscriptionRenewalDate: subscriptionRenewalDate || null,
-          groupId: groupId || null
+          groupId: groupId || null,
+          accessLink: edgeData.accessLink || `${window.location.origin}${isCompetitor ? '/competidores' : '/gimnasio'}`
         }
       };
     }
@@ -758,6 +767,157 @@ export async function registerAthleteInSupabaseAuth({ email, name, role = 'athle
       success: false,
       error: formatSafeErrorMessage(fnErr, 'Error al contactar con el servicio de invitaciones del Box.')
     };
+  }
+}
+
+// Autorregistro público de Gimnasio con prueba gratuita de 15 días en servidor
+export async function registerGymTrialInSupabase(input) {
+  if (!isSupabaseConfigured || !supabase) {
+    return { success: false, error: 'Supabase no está configurado en .env' };
+  }
+
+  let valid;
+  try {
+    valid = validateGymRegistrationPayload(input);
+  } catch (valErr) {
+    return { success: false, error: valErr.message };
+  }
+
+  try {
+    const redirectTo = `${window.location.origin}/gimnasio`;
+    const { data, error } = await supabase.auth.signUp({
+      email: valid.email,
+      password: valid.password,
+      options: {
+        emailRedirectTo: redirectTo,
+        data: {
+          name: valid.name,
+          phone: valid.phone,
+          experience: valid.experience,
+          focus: valid.focus
+        }
+      }
+    });
+
+    if (error) {
+      return { success: false, error: formatSafeErrorMessage(error, 'No se pudo completar el registro en Gimnasio.') };
+    }
+
+    if (!data?.user) {
+      return { success: false, error: 'No se pudo inicializar tu cuenta de Gimnasio.' };
+    }
+
+    if (data.session) {
+      await upsertConsentsInSupabase(data.user.id, {
+        terms: true,
+        health_readiness: Boolean(valid.healthReadinessConsent),
+        leaderboard: false,
+        policyVersion: 'v1.0_2026_ES'
+      });
+      const profile = await fetchAthleteProfile(data.user.id);
+      return {
+        success: true,
+        requiresEmailConfirmation: false,
+        user: profile
+      };
+    }
+
+    return {
+      success: true,
+      requiresEmailConfirmation: true
+    };
+  } catch (err) {
+    safeLogger.error('[registerGymTrialInSupabase error]:', err);
+    return { success: false, error: formatSafeErrorMessage(err, 'Error al registrar la cuenta de Gimnasio.') };
+  }
+}
+
+// Onboarding obligatorio de Competidores al acceder por primera vez
+export async function completeCompetitorOnboardingInSupabase(athleteId, input, { requirePassword = false } = {}) {
+  if (!athleteId) {
+    return { success: false, error: 'Usuario no identificado.' };
+  }
+
+  let valid;
+  try {
+    valid = validateCompetitorOnboardingPayload(input, { requirePassword });
+  } catch (valErr) {
+    return { success: false, error: valErr.message };
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      success: true,
+      profile: {
+        name: valid.name,
+        phone: valid.phone,
+        experience: valid.experience,
+        focus: valid.focus,
+        injuries: valid.injuries,
+        onboardingCompleted: true
+      }
+    };
+  }
+
+  try {
+    if (valid.password) {
+      const { error: pwErr } = await supabase.auth.updateUser({
+        password: valid.password,
+        data: { name: valid.name }
+      });
+      if (pwErr) {
+        return { success: false, error: formatSafeErrorMessage(pwErr, 'No se pudo guardar la contraseña.') };
+      }
+    }
+
+    const avatar = valid.name
+      .split(' ')
+      .filter(Boolean)
+      .map(n => n[0])
+      .join('')
+      .substring(0, 2)
+      .toUpperCase() || 'CP';
+
+    const { error: updateErr } = await supabase
+      .from('athletes')
+      .update({
+        name: valid.name,
+        phone: valid.phone,
+        experience: valid.experience,
+        focus: valid.focus,
+        injuries: valid.injuries || 'Ninguna',
+        avatar,
+        onboarding_completed: true
+      })
+      .eq('id', athleteId);
+
+    if (updateErr) {
+      return { success: false, error: formatSafeErrorMessage(updateErr, 'No se pudieron guardar tus datos personales.') };
+    }
+
+    await upsertConsentsInSupabase(athleteId, {
+      terms: true,
+      health_readiness: Boolean(valid.healthReadinessConsent),
+      leaderboard: false,
+      policyVersion: 'v1.0_2026_ES'
+    });
+
+    const refreshed = await fetchAthleteProfile(athleteId);
+    return {
+      success: true,
+      profile: refreshed || {
+        name: valid.name,
+        phone: valid.phone,
+        experience: valid.experience,
+        focus: valid.focus,
+        injuries: valid.injuries || 'Ninguna',
+        avatar,
+        onboardingCompleted: true
+      }
+    };
+  } catch (err) {
+    safeLogger.error('[completeCompetitorOnboardingInSupabase error]:', err);
+    return { success: false, error: formatSafeErrorMessage(err, 'Error al completar el registro inicial.') };
   }
 }
 

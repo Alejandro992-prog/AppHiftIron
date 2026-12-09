@@ -45,8 +45,9 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
   const autoOpenedRef = useRef(false);
 
   // Daily Fatigue / Readiness Check
+  const { isImpersonatingAthlete } = useAuth();
   const todayEntry = getTodayReadiness(currentUser?.id);
-  const isCoachOrAdmin = isAdmin || currentUser?.role === 'admin' || currentUser?.role === 'coach';
+  const isCoachOrAdmin = (isAdmin && !isImpersonatingAthlete) || currentUser?.role === 'admin' || currentUser?.role === 'coach';
   const hasAccess = canAccessZone('competitors');
   const isWorkoutUnlocked = Boolean(todayEntry) || (isCoachOrAdmin && coachBypass);
 
@@ -101,27 +102,29 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
       <div style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        justifyContent: isCoachOrAdmin ? 'space-between' : 'flex-end',
         padding: '2px 0'
       }}>
-        <button
-          onClick={() => setActiveZone('dashboard')}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '5px',
-            background: 'none',
-            border: 'none',
-            color: 'var(--text-secondary)',
-            fontSize: '12px',
-            fontWeight: '700',
-            cursor: 'pointer',
-            padding: 0
-          }}
-        >
-          <ArrowLeft size={14} />
-          <span>Inicio</span>
-        </button>
+        {isCoachOrAdmin && (
+          <button
+            onClick={() => setActiveZone('dashboard')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              background: 'none',
+              border: 'none',
+              color: 'var(--text-secondary)',
+              fontSize: '12px',
+              fontWeight: '700',
+              cursor: 'pointer',
+              padding: 0
+            }}
+          >
+            <ArrowLeft size={14} />
+            <span>Inicio</span>
+          </button>
+        )}
 
         <span style={{
           fontSize: '11.5px',

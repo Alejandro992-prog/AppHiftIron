@@ -9,16 +9,25 @@ import {
   Image as ImageIcon,
   Plus,
   Trash2,
-  Loader2
+  Loader2,
+  LayoutTemplate,
+  ScanText,
+  ChevronRight,
+  Flame,
+  Dumbbell
 } from 'lucide-react';
 import { extractTextFromFile, parseWorkoutText } from '../../utils/documentParser';
-import { parseWorkoutFromImages, buildBlockTimerLabel } from '../../utils/pngWorkoutParser';
+import { renderPdfToImages } from '../../utils/pdfParser';
+import { parseWorkoutFromEncodedImages, buildBlockTimerLabel } from '../../utils/pngWorkoutParser';
 import { DAYS_OF_WEEK, SAMPLE_WORD_TEXT } from '../../data/initialWorkouts';
 import { useWorkouts } from '../../context/WorkoutContext';
-import { safeLogger, validateWorkoutPayload } from '../../utils/validators';
+import { generateSecureId, safeLogger, validateWorkoutPayload } from '../../utils/validators';
 
-// Límites y listas blancas estrictas de seguridad (CyberGuard)
-const MAX_UPLOAD_FILE_SIZE = 10 * 1024 * 1024; // 10 MB unificado
+const LILAC_PRIMARY = '#7028D8';
+const LILAC_SOFT = '#F3EEFF';
+const LILAC_BORDER = '#DDD6FE';
+
+const MAX_UPLOAD_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const ALLOWED_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp'];
 
@@ -29,7 +38,8 @@ const SAFE_VISION_MESSAGES = [
   'Debes iniciar sesión como Head Coach',
   'Acceso restringido exclusivamente al Head Coach',
   'Has realizado demasiadas lecturas seguidas',
-  'Puedes subir un máximo de 6 imágenes',
+  'Puedes subir un máximo de',
+  'Puedes enviar un máximo de',
   'Las imágenes superan el tamaño máximo permitido',
   'La clave GEMINI_API_KEY no es válida',
   'Límite temporal de la cuota gratuita de Gemini',
@@ -46,224 +56,616 @@ function getSafeVisionErrorMessage(err) {
   if (SAFE_VISION_MESSAGES.some(prefix => msg.startsWith(prefix))) {
     return msg.slice(0, 220);
   }
-  return 'No se pudo analizar la imagen PNG con Gemini Vision IA. Verifica que GEMINI_API_KEY esté configurada o sube el PDF original.';
+  return 'No se pudo analizar el documento con Gemini Vision IA. Verifica que GEMINI_API_KEY esté configurada.';
 }
 
 function isAllowedImageFile(file) {
   if (!file) return false;
   const mime = (file.type || '').toLowerCase();
-  if (mime === 'image/svg+xml' || (file.name || '').toLowerCase().endsWith('.svg')) {
-    return false;
-  }
   const name = (file.name || '').toLowerCase();
-  const hasAllowedExt = ALLOWED_IMAGE_EXTS.some(ext => name.endsWith(ext));
-  if (mime) {
-    return ALLOWED_IMAGE_MIMES.has(mime) && hasAllowedExt;
-  }
-  return hasAllowedExt;
+  if (mime === 'image/svg+xml' || name.endsWith('.svg')) return false;
+  const hasExt = ALLOWED_IMAGE_EXTS.some(ext => name.endsWith(ext));
+  return mime ? ALLOWED_IMAGE_MIMES.has(mime) && hasExt : hasExt;
 }
 
-export default function WordImporter({ onWorkoutPublished }) {
-  const { addWorkout, celebrateCompletion } = useWorkouts();
+async function fileToJpegBase64Part(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('No se pudo decodificar la imagen.'));
+      i.src = url;
+    });
+    const maxDim = 1350;
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (w > maxDim || h > maxDim) {
+      const ratio = Math.min(maxDim / w, maxDim / h);
+      w = Math.max(64, Math.round(w * ratio));
+      h = Math.max(64, Math.round(h * ratio));
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    return {
+      mimeType: 'image/jpeg',
+      data: dataUrl.replace(/^data:image\/jpeg;base64,/, ''),
+      dataUrl
+    };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
+function createEmptySlots() {
+  return [
+    { partIndex: 1, label: 'Parte 1', fileName: '', fileType: '', rawFile: null, pages: [] },
+    { partIndex: 2, label: 'Parte 2 (Opcional)', fileName: '', fileType: '', rawFile: null, pages: [] },
+    { partIndex: 3, label: 'Parte 3 (Opcional)', fileName: '', fileType: '', rawFile: null, pages: [] }
+  ];
+}
+
+function createInitialWindowBlock(index = 0) {
+  const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const letter = letters[index] || `${index + 1}`;
+  const defaultTimer = {
+    type: index === 0 ? 'amrap' : 'emom',
+    minutes: 12,
+    seconds: 720,
+    rounds: 4,
+    emomIntervalMinutes: 1,
+    tabataWorkSeconds: 20,
+    tabataRestSeconds: 10
+  };
+  defaultTimer.label = buildBlockTimerLabel(defaultTimer);
+  return {
+    id: `wb-${index}-${Date.now()}`,
+    partIndex: Math.min(3, index + 1),
+    name: `Bloque ${letter} - Ejercicio 1`,
+    exercisesText: '',
+    notes: '',
+    groupTimer: defaultTimer
+  };
+}
+
+function BlockTimerEditor({ groupTimer, onUpdate }) {
+  const gt = groupTimer || { type: 'rest', seconds: 90, minutes: 12, rounds: 4 };
+  const mode = gt.type || 'none';
+
+  return (
+    <div style={{
+      background: '#ffffff',
+      borderRadius: '12px',
+      border: '1px solid #e2e8f0',
+      padding: '10px 12px',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '8px'
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Timer size={14} color={LILAC_PRIMARY} />
+          <span style={{ fontSize: '11px', fontWeight: '900', color: '#09090b', textTransform: 'uppercase' }}>
+            Cronómetro
+          </span>
+        </div>
+        <span style={{
+          fontSize: '10.5px',
+          fontWeight: '800',
+          padding: '2px 8px',
+          borderRadius: '999px',
+          background: mode === 'none' ? '#f1f5f9' : LILAC_SOFT,
+          color: mode === 'none' ? '#64748b' : LILAC_PRIMARY
+        }}>
+          {mode === 'none' ? 'Sin cronómetro' : buildBlockTimerLabel(gt)}
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        {[
+          { id: 'amrap', label: 'AMRAP' },
+          { id: 'emom', label: 'EMOM' },
+          { id: 'fortime', label: 'FOR TIME' },
+          { id: 'tabata', label: 'TABATA' },
+          { id: 'interval', label: 'Cada X seg' },
+          { id: 'rest', label: 'Descanso' },
+          { id: 'none', label: 'Sin crono' }
+        ].map(t => {
+          const active = mode === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onUpdate({ type: t.id })}
+              style={{
+                padding: '4px 9px',
+                borderRadius: '8px',
+                border: active ? 'none' : '1px solid #e2e8f0',
+                background: active ? LILAC_PRIMARY : '#f8fafc',
+                color: active ? '#ffffff' : '#334155',
+                fontSize: '11px',
+                fontWeight: '800',
+                cursor: 'pointer'
+              }}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {mode === 'rest' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          {[45, 60, 90, 120, 180].map(sec => (
+            <button
+              key={sec}
+              type="button"
+              onClick={() => onUpdate({ seconds: sec })}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                border: Number(gt.seconds) === sec ? `1.5px solid ${LILAC_PRIMARY}` : '1px solid #e2e8f0',
+                background: Number(gt.seconds) === sec ? LILAC_SOFT : '#ffffff',
+                color: Number(gt.seconds) === sec ? LILAC_PRIMARY : '#475569',
+                fontSize: '11px',
+                fontWeight: '800'
+              }}
+            >
+              {sec >= 60 && sec % 60 === 0 ? `${sec / 60} min` : `${sec}s`}
+            </button>
+          ))}
+          <input
+            type="number"
+            min="5"
+            max="600"
+            value={gt.seconds || 60}
+            onChange={(e) => onUpdate({ seconds: Math.max(5, Number(e.target.value) || 60) })}
+            style={{ width: '56px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+          />
+          <span style={{ fontSize: '10.5px', color: '#64748b' }}>seg</span>
+        </div>
+      )}
+
+      {mode === 'interval' && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '11px', fontWeight: '700', color: '#475569' }}>Cada:</span>
+            {[60, 90, 120, 150, 180].map(sec => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => onUpdate({ seconds: sec })}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: '999px',
+                  border: Number(gt.seconds) === sec ? `1.5px solid ${LILAC_PRIMARY}` : '1px solid #e2e8f0',
+                  background: Number(gt.seconds) === sec ? LILAC_SOFT : '#ffffff',
+                  color: Number(gt.seconds) === sec ? LILAC_PRIMARY : '#475569',
+                  fontSize: '11px',
+                  fontWeight: '800'
+                }}
+              >
+                {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ fontSize: '11px', fontWeight: '700', color: '#475569' }}>Rondas:</span>
+            <input
+              type="number"
+              min="1"
+              max="30"
+              value={gt.rounds || 4}
+              onChange={(e) => onUpdate({ rounds: Math.max(1, Number(e.target.value) || 4) })}
+              style={{ width: '48px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+            />
+          </div>
+        </div>
+      )}
+
+      {(mode === 'amrap' || mode === 'fortime' || mode === 'emom') && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '11px', fontWeight: '700', color: '#475569' }}>Minutos:</span>
+          {[6, 8, 10, 12, 15, 20].map(m => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => onUpdate({ minutes: m, seconds: m * 60 })}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                border: Number(gt.minutes) === m ? `1.5px solid ${LILAC_PRIMARY}` : '1px solid #e2e8f0',
+                background: Number(gt.minutes) === m ? LILAC_SOFT : '#ffffff',
+                color: Number(gt.minutes) === m ? LILAC_PRIMARY : '#475569',
+                fontSize: '11px',
+                fontWeight: '800'
+              }}
+            >
+              {m}&apos;
+            </button>
+          ))}
+          <input
+            type="number"
+            min="1"
+            max="120"
+            value={gt.minutes || 12}
+            onChange={(e) => {
+              const m = Math.max(1, Number(e.target.value) || 12);
+              onUpdate({ minutes: m, seconds: m * 60 });
+            }}
+            style={{ width: '50px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) {
+  const { addWorkout, celebrateCompletion } = useWorkouts();
+  const handleAfterPublish = onWorkoutPublished || onWorkoutImported;
+
+  // 2 Modos diferenciados: 'window' (Modo ventana) | 'document_read' (Modo lectura de documento)
+  const [importMode, setImportMode] = useState('window');
+
+  // Metadatos comunes
+  const [targetZone, setTargetZone] = useState('competitors');
+  const [targetDayId, setTargetDayId] = useState('mon');
+  const [workoutTitle, setWorkoutTitle] = useState('SESIÓN DEL DÍA · IRON PROGRAM');
+  const [coachName, setCoachName] = useState('Head Coach');
+
+  // Estructura de 3 partes opcionales (Parte 1, Parte 2, Parte 3)
+  const [slots, setSlots] = useState(() => createEmptySlots());
+
+  // Bloques encadenados manuales para Modo Ventana
+  const [windowBlocks, setWindowBlocks] = useState(() => [createInitialWindowBlock(0)]);
+
+  // Estado para Modo Lectura de Documento
   const [isProcessing, setIsProcessing] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState(0);
-  const [ocrStatusText, setOcrStatusText] = useState('');
-  const [errorMsg, setErrorMsg] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
+  const [progressPct, setProgressPct] = useState(0);
+  const [statusText, setStatusText] = useState('');
+  const [parsedWorkout, setParsedWorkout] = useState(null);
   const [pastedText, setPastedText] = useState('');
   const [showPasteArea, setShowPasteArea] = useState(false);
-  const [uploadedFileInfo, setUploadedFileInfo] = useState(null);
-  const [isDragOver, setIsDragOver] = useState(false);
 
-  // Parsed workout ready for review & timer configuration
-  const [parsedWorkout, setParsedWorkout] = useState(null);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [successMsg, setSuccessMsg] = useState(null);
 
-  const processSelectedFiles = async (fileListInput, appendToExisting = false) => {
-    const files = Array.from(fileListInput || []);
-    if (files.length === 0) return;
+  const activeSlotsCount = slots.filter(s => s.pages.length > 0 || s.rawFile).length;
 
-    for (const f of files) {
-      if (f.size > MAX_UPLOAD_FILE_SIZE) {
-        setErrorMsg(`El archivo "${f.name}" supera el límite máximo permitido de 10 MB.`);
-        return;
-      }
-      const lowerName = (f.name || '').toLowerCase();
-      if (lowerName.endsWith('.svg') || (f.type || '').toLowerCase() === 'image/svg+xml') {
-        setErrorMsg('Por seguridad, los archivos SVG no están permitidos. Sube un PDF, DOCX o PNG/JPG.');
-        return;
-      }
-    }
-
-    const imageFiles = files.filter(isAllowedImageFile);
+  const handleSlotFileChange = async (slotIndex, fileList) => {
+    const file = fileList?.[0];
+    if (!file) return;
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    // 1. RAMA IMÁGENES PNG / JPG (respaldo OCR si no se dispone del PDF original)
-    if (imageFiles.length > 0) {
-      setIsProcessing(true);
-      setOcrProgress(5);
-      setOcrStatusText('Preparando lectura de fichas PNG...');
-
-      try {
-        const extracted = await parseWorkoutFromImages(imageFiles, (pct, msg) => {
-          setOcrProgress(pct);
-          setOcrStatusText(msg);
-        });
-
-        if (appendToExisting && parsedWorkout) {
-          const combinedSections = [
-            ...(parsedWorkout.sections || []),
-            ...(extracted.sections || [])
-          ].slice(0, 20);
-          setParsedWorkout({
-            ...parsedWorkout,
-            sections: combinedSections
-          });
-          setUploadedFileInfo(prev => ({
-            name: `${prev?.name || ''}, ${imageFiles.map(f => f.name).join(', ')}`.replace(/^,\s*/, ''),
-            type: 'png',
-            count: (prev?.count || 1) + imageFiles.length
-          }));
-          setSuccessMsg(`¡Se añadieron ${extracted.sections?.length || 0} bloque(s) desde ${imageFiles.length} imagen(es) PNG! Solo ajusta el cronómetro de cada bloque y publica.`);
-        } else {
-          setParsedWorkout(extracted);
-          setUploadedFileInfo({
-            name: imageFiles.map(f => f.name).join(', '),
-            type: 'png',
-            count: imageFiles.length
-          });
-          setSuccessMsg(
-            `¡${imageFiles.length} imagen(es) PNG leída(s) con Gemini Vision IA (${extracted.sections?.length || 0} bloques)! Solo revisa el cronómetro por bloque y pulsa Publicar.`
-          );
-        }
-      } catch (err) {
-        safeLogger.error('Error procesando PNG con Gemini Vision en WordImporter:', err);
-        setErrorMsg(getSafeVisionErrorMessage(err));
-      } finally {
-        setIsProcessing(false);
-        setOcrProgress(0);
-        setOcrStatusText('');
-      }
+    if (file.size > MAX_UPLOAD_FILE_SIZE) {
+      setErrorMsg(`El archivo "${file.name}" supera el límite de 10 MB.`);
       return;
     }
 
-    // 2. RAMA PRINCIPAL RECOMENDADA: PDF ORIGINAL (100% EXACTO SIN OCR) / WORD (.docx) / TXT
-    const file = files[0];
-    const fileName = (file.name || '').toLowerCase();
-    const mime = (file.type || '').toLowerCase();
-    const isPdf = fileName.endsWith('.pdf') && (!mime || mime === 'application/pdf');
-    const isDocx = fileName.endsWith('.docx');
-    const isDoc = fileName.endsWith('.doc');
-    const isTxt = fileName.endsWith('.txt') && (!mime || mime === 'text/plain');
+    const lower = (file.name || '').toLowerCase();
+    const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+    const isImg = isAllowedImageFile(file);
+    const isDocx = lower.endsWith('.docx');
 
-    if (isDoc) {
-      setErrorMsg('El formato Word binario antiguo (.doc) no es compatible. Guárdalo como .docx o PDF.');
+    if (importMode === 'window' && !isPdf && !isImg) {
+      setErrorMsg('En Modo ventana sube cada parte en PDF (recomendado) o PNG/JPG.');
       return;
     }
-
-    if (!isPdf && !isDocx && !isTxt) {
-      setErrorMsg('Formato no admitido. Sube tu PDF original (.pdf), Word (.docx) o imágenes PNG/JPG.');
+    if (!isPdf && !isImg && !isDocx) {
+      setErrorMsg('Formato no admitido. Sube PDF, PNG/JPG o Word (.docx).');
       return;
     }
 
     setIsProcessing(true);
-    setOcrStatusText(`Leyendo texto exacto de ${file.name}...`);
+    setStatusText(`Cargando Parte ${slotIndex + 1}...`);
+    setProgressPct(25);
 
     try {
-      const { text, fileType } = await extractTextFromFile(file);
-      const workout = parseWorkoutText(text, 'mon');
-      workout.fileType = fileType;
-      workout.muscleGroup = workout.muscleGroup || 'full_body';
+      let pages = [];
+      let fileType = 'pdf';
 
-      setUploadedFileInfo({
-        name: file.name,
-        type: fileType,
-        sizeKb: Math.round(file.size / 1024),
-        count: 1
-      });
-      setParsedWorkout(workout);
-      const isFicha = workout.timerSettings?.layout === 'iron_card';
-      setSuccessMsg(
-        isFicha
-          ? `¡Ficha PDF "${file.name}" leída al 100% sin errores (${workout.sections?.length || 0} bloques)! Solo configura el cronómetro de cada bloque y pulsa Publicar.`
-          : `¡Documento ${fileType.toUpperCase()} "${file.name}" procesado con éxito!`
+      if (isPdf) {
+        const rendered = await renderPdfToImages(file, { maxPages: 2 });
+        pages = rendered.images;
+        fileType = 'pdf';
+      } else if (isImg) {
+        const encoded = await fileToJpegBase64Part(file);
+        pages = [encoded.dataUrl];
+        fileType = 'image';
+      } else if (isDocx) {
+        fileType = 'docx';
+      }
+
+      setSlots(prev =>
+        prev.map((slot, idx) =>
+          idx === slotIndex
+            ? { ...slot, fileName: file.name, fileType, rawFile: file, pages }
+            : slot
+        )
       );
+      setSuccessMsg(`Parte ${slotIndex + 1} (${file.name}) lista.`);
     } catch (err) {
-      safeLogger.error('Error procesando documento en WordImporter:', err);
-      setErrorMsg('No se pudo procesar el documento. Comprueba que sea un PDF válido con texto seleccionable o un archivo .docx.');
+      safeLogger.error('Error cargando parte en Importador:', err);
+      setErrorMsg(err?.message || 'No se pudo procesar el archivo seleccionado.');
     } finally {
       setIsProcessing(false);
-      setOcrStatusText('');
+      setProgressPct(0);
+      setStatusText('');
     }
   };
 
-  const handleFileUpload = (e) => {
-    processSelectedFiles(e.target.files, false);
-    e.target.value = '';
+  const handleClearSlot = (slotIndex) => {
+    setSlots(prev =>
+      prev.map((slot, idx) =>
+        idx === slotIndex
+          ? { ...slot, fileName: '', fileType: '', rawFile: null, pages: [] }
+          : slot
+      )
+    );
   };
 
-  const handleAppendPngUpload = (e) => {
-    processSelectedFiles(e.target.files, true);
-    e.target.value = '';
+  // =====================================================================
+  // MODO VENTANA: Bloques manuales encadenados + PDF enmarcado
+  // =====================================================================
+  const handleAddWindowBlock = () => {
+    setWindowBlocks(prev => [...prev, createInitialWindowBlock(prev.length)]);
   };
 
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    if (e.dataTransfer?.files?.length > 0) {
-      processSelectedFiles(e.dataTransfer.files, Boolean(parsedWorkout));
+  const handleUpdateWindowBlock = (idx, patch) => {
+    setWindowBlocks(prev => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
+  };
+
+  const handleUpdateWindowBlockTimer = (idx, patch) => {
+    setWindowBlocks(prev =>
+      prev.map((b, i) => {
+        if (i !== idx) return b;
+        const merged = { ...b.groupTimer, ...patch };
+        if (merged.type === 'interval') {
+          merged.intervalSeconds = merged.seconds;
+        }
+        merged.label = buildBlockTimerLabel(merged);
+        return { ...b, groupTimer: merged };
+      })
+    );
+  };
+
+  const handleRemoveWindowBlock = (idx) => {
+    if (windowBlocks.length <= 1) return;
+    setWindowBlocks(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const handlePublishWindowWorkout = () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const populatedParts = slots
+      .filter(s => s.pages.length > 0)
+      .map(s => ({
+        partIndex: s.partIndex,
+        title: `Parte ${s.partIndex}`,
+        fileName: s.fileName,
+        pages: s.pages.slice(0, 2)
+      }));
+
+    if (populatedParts.length === 0) {
+      setErrorMsg('Sube al menos 1 parte PDF/imagen (puedes usar 1, 2 o 3 partes opcionales).');
+      return;
+    }
+
+    const builtSections = windowBlocks.map((b, idx) => {
+      const lines = (b.exercisesText || '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => ({ name: line, sets: '', reps: '', notes: '' }));
+
+      const safeExercises = lines.length > 0
+        ? lines
+        : [{ name: b.name || `Ejercicio ${idx + 1}`, sets: '', reps: '', notes: b.notes || '' }];
+
+      return {
+        name: (b.name || `Bloque ${idx + 1}`).trim(),
+        subtitle: `Parte ${b.partIndex}`,
+        headerColor: LILAC_PRIMARY,
+        duration: b.groupTimer?.minutes ? `${b.groupTimer.minutes} min` : '12 min',
+        blockType: 'window_framed',
+        callout: b.notes?.trim()
+          ? { title: 'Objetivo del bloque', text: b.notes.trim() }
+          : null,
+        groupTimer: {
+          ...b.groupTimer,
+          label: buildBlockTimerLabel(b.groupTimer)
+        },
+        rounds: b.groupTimer?.rounds,
+        exercises: safeExercises
+      };
+    });
+
+    const newWorkout = {
+      id: generateSecureId('wod'),
+      zone: targetZone,
+      dayId: targetDayId,
+      muscleGroup: 'full_body',
+      title: (workoutTitle || 'ENTRENAMIENTO EN VENTANA').trim(),
+      category: targetZone === 'competitors' ? 'wod' : 'gym',
+      type: targetZone === 'competitors' ? 'COMPETIDORES · VENTANA PDF' : 'GIMNASIO · VENTANA PDF',
+      duration: '50 MIN',
+      level: 'Personalizado',
+      description: `Entrenamiento con ${populatedParts.length} parte(s) PDF enmarcada(s) y ${builtSections.length} cronómetro(s) encadenado(s).`,
+      viewMode: 'structured',
+      classicContent: '',
+      timerSettings: {
+        enabled: true,
+        layout: 'window_framed',
+        importMode: 'window',
+        coachName: (coachName || 'Head Coach').trim(),
+        windowParts: populatedParts
+      },
+      sections: builtSections
+    };
+
+    try {
+      validateWorkoutPayload(newWorkout);
+    } catch (valErr) {
+      safeLogger.warn('Validación Zod fallida en Modo Ventana:', valErr);
+      setErrorMsg(valErr?.message || 'Revisa el título y tamaño de los archivos antes de publicar.');
+      return;
+    }
+
+    addWorkout(newWorkout);
+    celebrateCompletion();
+    setSuccessMsg(`¡"${newWorkout.title}" publicado con ${populatedParts.length} parte(s) PDF y ${builtSections.length} crono(s) encadenado(s)!`);
+    if (handleAfterPublish) handleAfterPublish(newWorkout);
+    setSlots(createEmptySlots());
+    setWindowBlocks([createInitialWindowBlock(0)]);
+  };
+
+  // =====================================================================
+  // MODO LECTURA DE DOCUMENTO: Gemini IA (o fallback local) sobre 1..3 partes
+  // =====================================================================
+  const handleAnalyzeDocumentParts = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const activeParts = slots.filter(s => s.rawFile || s.pages.length > 0);
+    if (activeParts.length === 0) {
+      setErrorMsg('Sube al menos 1 documento (Parte 1, 2 o 3) para iniciar la lectura.');
+      return;
+    }
+
+    setIsProcessing(true);
+    setProgressPct(10);
+    setStatusText('Preparando documentos...');
+
+    try {
+      // Si es 1 archivo DOCX sin imágenes, extraer con mammoth
+      if (activeParts.length === 1 && activeParts[0].fileType === 'docx' && activeParts[0].rawFile) {
+        const { text } = await extractTextFromFile(activeParts[0].rawFile);
+        const parsed = parseWorkoutText(text, targetDayId);
+        parsed.zone = targetZone;
+        parsed.dayId = targetDayId;
+        parsed.timerSettings = {
+          ...(parsed.timerSettings || {}),
+          importMode: 'document_read',
+          coachName: coachName || 'Head Coach'
+        };
+        setParsedWorkout(parsed);
+        setSuccessMsg('¡Documento Word leído correctamente!');
+        return;
+      }
+
+      // Reunir láminas JPEG de las 1..3 partes (máx. 6 láminas para /api/parse-workout-image)
+      const encodedImages = [];
+      for (const part of activeParts) {
+        for (const pageUrl of part.pages.slice(0, 2)) {
+          if (encodedImages.length < 6) {
+            encodedImages.push({
+              mimeType: 'image/jpeg',
+              data: pageUrl.replace(/^data:image\/jpeg;base64,/, '')
+            });
+          }
+        }
+      }
+
+      try {
+        const extracted = await parseWorkoutFromEncodedImages(
+          encodedImages,
+          (pct, msg) => {
+            setProgressPct(pct);
+            setStatusText(msg);
+          },
+          activeParts.length
+        );
+        extracted.zone = targetZone;
+        extracted.dayId = targetDayId;
+        extracted.timerSettings = {
+          ...(extracted.timerSettings || {}),
+          importMode: 'document_read',
+          coachName: coachName || 'Head Coach'
+        };
+        setParsedWorkout(extracted);
+        setSuccessMsg(
+          `¡Lectura por Gemini IA completada sobre ${activeParts.length} parte(s) (${extracted.sections?.length || 0} bloques)!`
+        );
+      } catch (visionErr) {
+        // Fallback automático a lectura local de texto si los archivos subidos son PDFs seleccionables
+        const pdfParts = activeParts.filter(p => p.fileType === 'pdf' && p.rawFile);
+        if (pdfParts.length > 0) {
+          let mergedText = '';
+          for (const p of pdfParts) {
+            const { text } = await extractTextFromFile(p.rawFile);
+            mergedText += `${text}\n\n`;
+          }
+          const localParsed = parseWorkoutText(mergedText.trim(), targetDayId);
+          if (localParsed?.sections?.length > 0) {
+            localParsed.zone = targetZone;
+            localParsed.dayId = targetDayId;
+            localParsed.timerSettings = {
+              ...(localParsed.timerSettings || {}),
+              importMode: 'document_read',
+              coachName: coachName || 'Head Coach'
+            };
+            setParsedWorkout(localParsed);
+            setSuccessMsg(
+              `Lectura local completada (${localParsed.sections.length} bloques). Puedes ajustar los cronómetros antes de publicar.`
+            );
+            return;
+          }
+        }
+        throw visionErr;
+      }
+    } catch (err) {
+      safeLogger.error('Error en Modo lectura de documento:', err);
+      setErrorMsg(getSafeVisionErrorMessage(err));
+    } finally {
+      setIsProcessing(false);
+      setProgressPct(0);
+      setStatusText('');
     }
   };
 
   const handleProcessPastedText = () => {
     if (!pastedText.trim()) {
-      setErrorMsg('Por favor escribe o pega el texto de tu rutina.');
+      setErrorMsg('Escribe o pega el texto de la rutina.');
       return;
     }
-
-    setIsProcessing(true);
-    setErrorMsg(null);
     try {
-      const workout = parseWorkoutText(pastedText, 'mon');
-      workout.sourceFileName = 'Texto pegado';
-      workout.fileType = 'text';
-      workout.muscleGroup = workout.muscleGroup || 'back_shoulders';
-      setUploadedFileInfo({ name: 'Texto manual', type: 'text', count: 1 });
+      const workout = parseWorkoutText(pastedText, targetDayId);
+      workout.zone = targetZone;
+      workout.dayId = targetDayId;
+      workout.timerSettings = {
+        ...(workout.timerSettings || {}),
+        importMode: 'document_read',
+        coachName: coachName || 'Head Coach'
+      };
       setParsedWorkout(workout);
-      setSuccessMsg('¡Texto estructurado correctamente en bloques y cronómetros!');
-    } catch (err) {
-      safeLogger.error('Error procesando texto pegado:', err);
-      setErrorMsg('El formato del texto no pudo ser interpretado.');
-    } finally {
-      setIsProcessing(false);
+      setSuccessMsg('¡Texto convertido en bloques editables!');
+    } catch {
+      setErrorMsg('No se pudo interpretar el texto pegado.');
     }
   };
 
-  const handleLoadSample = () => {
-    setPastedText(SAMPLE_WORD_TEXT.trim());
-    setShowPasteArea(true);
-  };
-
-  // Actualizar cronómetro en 1 clic de cualquier bloque
-  const handleUpdateBlockTimer = (sIdx, patch) => {
+  const handleUpdateParsedBlockTimer = (sIdx, patch) => {
     if (!parsedWorkout) return;
     const nextSections = parsedWorkout.sections.map((sec, idx) => {
       if (idx !== sIdx) return sec;
-      const base = {
+      const merged = {
         type: 'rest',
         seconds: 90,
         minutes: 12,
         rounds: 4,
-        emomIntervalMinutes: 1,
-        tabataWorkSeconds: 20,
-        tabataRestSeconds: 10,
-        ...(sec.groupTimer || {})
+        ...(sec.groupTimer || {}),
+        ...patch
       };
-      const merged = { ...base, ...patch };
-      if (merged.type === 'interval') {
-        merged.intervalSeconds = merged.seconds;
-      }
+      if (merged.type === 'interval') merged.intervalSeconds = merged.seconds;
       merged.label = buildBlockTimerLabel(merged);
       return {
         ...sec,
@@ -274,73 +676,21 @@ export default function WordImporter({ onWorkoutPublished }) {
     setParsedWorkout({ ...parsedWorkout, sections: nextSections });
   };
 
-  // Editar título o subtítulo del bloque
-  const handleUpdateSectionField = (sIdx, field, value) => {
+  const handlePublishParsedWorkout = () => {
     if (!parsedWorkout) return;
-    const nextSections = parsedWorkout.sections.map((sec, idx) =>
-      idx === sIdx ? { ...sec, [field]: value } : sec
-    );
-    setParsedWorkout({ ...parsedWorkout, sections: nextSections });
-  };
-
-  // Editar texto de un paso numerado
-  const handleUpdateStepText = (sIdx, eIdx, newText) => {
-    if (!parsedWorkout) return;
-    const nextSections = parsedWorkout.sections.map((sec, idx) => {
-      if (idx !== sIdx) return sec;
-      return {
-        ...sec,
-        exercises: sec.exercises.map((ex, i) => (i === eIdx ? { ...ex, name: newText } : ex))
-      };
-    });
-    setParsedWorkout({ ...parsedWorkout, sections: nextSections });
-  };
-
-  const handleAddStep = (sIdx) => {
-    if (!parsedWorkout) return;
-    const nextSections = parsedWorkout.sections.map((sec, idx) =>
-      idx === sIdx
-        ? { ...sec, exercises: [...(sec.exercises || []), { name: '', sets: '', reps: '', notes: '' }] }
-        : sec
-    );
-    setParsedWorkout({ ...parsedWorkout, sections: nextSections });
-  };
-
-  const handleRemoveStep = (sIdx, eIdx) => {
-    if (!parsedWorkout) return;
-    const nextSections = parsedWorkout.sections.map((sec, idx) =>
-      idx === sIdx
-        ? { ...sec, exercises: sec.exercises.filter((_, i) => i !== eIdx) }
-        : sec
-    );
-    setParsedWorkout({ ...parsedWorkout, sections: nextSections });
-  };
-
-  const handleRemoveSection = (sIdx) => {
-    if (!parsedWorkout || (parsedWorkout.sections?.length || 0) <= 1) return;
-    setParsedWorkout({
-      ...parsedWorkout,
-      sections: parsedWorkout.sections.filter((_, idx) => idx !== sIdx)
-    });
-  };
-
-  const handlePublish = () => {
-    if (!parsedWorkout) return;
-
-    // Construir objeto limpio únicamente con campos permitidos (CyberGuard)
-    const allowedTimerSettings = parsedWorkout.timerSettings?.layout === 'iron_card'
-      ? {
-          enabled: false,
-          layout: 'iron_card',
-          brandHeader: String(parsedWorkout.timerSettings.brandHeader || 'HIFT IRON BOX / IRON PROGRAM').slice(0, 120),
-          sessionMeta: String(parsedWorkout.subtitle || parsedWorkout.timerSettings.sessionMeta || '').slice(0, 120),
-          footerNote: String(parsedWorkout.timerSettings.footerNote || 'IRON PROGRAM · LEE → ENTRENA → DESCANSA').slice(0, 120)
-        }
-      : { enabled: false };
-
     const completeWorkout = {
       ...parsedWorkout,
-      timerSettings: allowedTimerSettings,
+      zone: parsedWorkout.zone || targetZone,
+      dayId: parsedWorkout.dayId || targetDayId,
+      timerSettings: {
+        enabled: false,
+        layout: parsedWorkout.timerSettings?.layout === 'iron_card' ? 'iron_card' : undefined,
+        importMode: 'document_read',
+        coachName: (coachName || 'Head Coach').trim(),
+        brandHeader: parsedWorkout.timerSettings?.brandHeader || 'HIFT IRON BOX / IRON PROGRAM',
+        sessionMeta: parsedWorkout.subtitle || parsedWorkout.timerSettings?.sessionMeta || '',
+        footerNote: parsedWorkout.timerSettings?.footerNote || 'IRON PROGRAM · LEE → ENTRENA → DESCANSA'
+      },
       sections: parsedWorkout.sections.slice(0, 20).map((s, idx) => ({
         ...s,
         exercises: (s.exercises || []).filter(ex => (ex.name || '').trim().length > 0).slice(0, 30),
@@ -349,107 +699,163 @@ export default function WordImporter({ onWorkoutPublished }) {
     };
 
     try {
-      // Validación estricta con Zod antes de publicar/persistir en Supabase (CyberGuard)
       validateWorkoutPayload(completeWorkout);
-    } catch (validationErr) {
-      safeLogger.warn('Validación Zod fallida antes de publicar ficha:', validationErr);
-      setErrorMsg('Revisa que el título y todos los bloques tengan texto válido y dentro de los límites permitidos.');
+    } catch (valErr) {
+      safeLogger.warn('Validación Zod fallida al publicar ficha leída:', valErr);
+      setErrorMsg(valErr?.message || 'Revisa que todos los bloques tengan datos válidos.');
       return;
     }
 
     addWorkout(completeWorkout);
     celebrateCompletion();
-    setSuccessMsg(`¡Rutina "${completeWorkout.title}" guardada y publicada en el catálogo con el formato exacto de la ficha!`);
-    if (onWorkoutPublished) {
-      onWorkoutPublished(completeWorkout);
-    }
+    setSuccessMsg(`¡"${completeWorkout.title}" guardado y publicado en el entorno seleccionado!`);
+    if (handleAfterPublish) handleAfterPublish(completeWorkout);
     setParsedWorkout(null);
+    setSlots(createEmptySlots());
     setPastedText('');
-    setUploadedFileInfo(null);
   };
 
-  const isIronCardPreview =
-    parsedWorkout?.timerSettings?.layout === 'iron_card' ||
-    parsedWorkout?.sections?.some(s => s.blockType === 'iron_card');
-
   return (
-    <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Informative Header */}
+    <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Cabecera Importador de entrenamientos */}
       <div style={{
-        background: 'linear-gradient(135deg, rgba(19, 35, 58, 0.08) 0%, rgba(88, 50, 230, 0.08) 100%)',
-        padding: '16px 18px',
-        borderRadius: 'var(--radius-md)',
-        border: '1px solid rgba(88, 50, 230, 0.25)',
+        background: '#ffffff',
+        border: '1.5px solid #e2e8f0',
+        borderRadius: '18px',
+        padding: '18px',
         display: 'flex',
         flexDirection: 'column',
-        gap: '6px'
+        gap: '12px',
+        boxShadow: 'var(--shadow-sm)'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--brand-purple)' }}>
-          <Sparkles size={16} />
-          <span style={{ fontSize: '11.5px', fontWeight: '800', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-            IMPORTADOR AUTOMÁTICO DE FICHAS PNG, WORD Y PDF
-          </span>
-        </div>
-        <h3 style={{ fontSize: '17px', fontWeight: '900', color: 'var(--text-primary)', margin: 0 }}>
-          Importa tus fichas PNG (con Gemini Vision IA) o PDF original
-        </h3>
-        <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', margin: 0 }}>
-          Sube tus imágenes <strong>PNG / JPG</strong> (<em>Parte 1/3, 2/3 y 3/3</em> juntas) para leerlas con <strong>Gemini Vision IA</strong> reconociendo colores, bloques y símbolos exactos, o sube el <strong>PDF original</strong>. Luego solo ajusta el <strong>cronómetro por bloque en 1 clic</strong>.
-        </p>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: LILAC_PRIMARY }}>
+              <Sparkles size={15} />
+              <span style={{ fontSize: '11px', fontWeight: '900', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                IMPORTADOR DE ENTRENAMIENTOS · 3 PARTES OPCIONALES
+              </span>
+            </div>
+            <h2 style={{ fontSize: '19px', fontWeight: '900', color: '#09090b', margin: '3px 0 0 0' }}>
+              Importador de entrenamientos
+            </h2>
+          </div>
 
-        {/* Supported Format Pills */}
-        <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
-          <span style={{
-            fontSize: '11px',
-            fontWeight: '800',
-            padding: '3px 10px',
-            borderRadius: 'var(--radius-full)',
-            background: 'rgba(16, 185, 129, 0.14)',
-            border: '1px solid rgba(16, 185, 129, 0.35)',
-            color: '#059669'
-          }}>
-            ✨ Fichas PNG / JPG (Gemini Vision IA)
-          </span>
-          <span style={{
-            fontSize: '11px',
-            fontWeight: '800',
-            padding: '3px 10px',
-            borderRadius: 'var(--radius-full)',
-            background: 'rgba(2, 132, 199, 0.12)',
-            border: '1px solid rgba(2, 132, 199, 0.3)',
-            color: '#0284c7'
-          }}>
-            📄 PDF Original Iron Program (100% Exacto)
-          </span>
-          <span style={{
-            fontSize: '11px',
-            fontWeight: '800',
-            padding: '3px 10px',
-            borderRadius: 'var(--radius-full)',
-            background: 'var(--brand-purple-tint)',
-            border: '1px solid var(--brand-purple-border)',
-            color: 'var(--brand-purple)'
-          }}>
-            📑 Word (.docx) · ⏱️ Crono por bloque
-          </span>
+          {/* Selector de entorno destino (Competidores vs Gimnasio) */}
+          <div style={{ display: 'flex', gap: '6px', background: '#f8fafc', padding: '4px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+            <button
+              type="button"
+              onClick={() => setTargetZone('competitors')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                fontSize: '11.5px',
+                fontWeight: '800',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                background: targetZone === 'competitors' ? LILAC_PRIMARY : 'transparent',
+                color: targetZone === 'competitors' ? '#ffffff' : '#475569'
+              }}
+            >
+              <Flame size={13} />
+              <span>Competidores</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTargetZone('traditional')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '8px',
+                fontSize: '11.5px',
+                fontWeight: '800',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                background: targetZone === 'traditional' ? LILAC_PRIMARY : 'transparent',
+                color: targetZone === 'traditional' ? '#ffffff' : '#475569'
+              }}
+            >
+              <Dumbbell size={13} />
+              <span>Gimnasio</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Selector de los 2 Modos */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setImportMode('window');
+              setParsedWorkout(null);
+              setErrorMsg(null);
+            }}
+            style={{
+              textAlign: 'left',
+              padding: '13px 14px',
+              borderRadius: '14px',
+              border: importMode === 'window' ? `2px solid ${LILAC_PRIMARY}` : '1.5px solid #e2e8f0',
+              background: importMode === 'window' ? LILAC_SOFT : '#ffffff',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '4px',
+              cursor: 'pointer'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: importMode === 'window' ? LILAC_PRIMARY : '#09090b' }}>
+              <LayoutTemplate size={17} />
+              <span style={{ fontSize: '13.5px', fontWeight: '900' }}>1. Modo ventana</span>
+            </div>
+            <span style={{ fontSize: '11.5px', color: '#475569', lineHeight: 1.35 }}>
+              PDFs enmarcados en el muro + configuración manual de bloques y cronómetros encadenados con botón <strong>Siguiente</strong>.
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportMode('document_read');
+              setErrorMsg(null);
+            }}
+            style={{
+              textAlign: 'left',
+              padding: '13px 14px',
+              borderRadius: '14px',
+              border: importMode === 'document_read' ? `2px solid ${LILAC_PRIMARY}` : '1.5px solid #e2e8f0',
+              background: importMode === 'document_read' ? LILAC_SOFT : '#ffffff',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '4px',
+              cursor: 'pointer'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: importMode === 'document_read' ? LILAC_PRIMARY : '#09090b' }}>
+              <ScanText size={17} />
+              <span style={{ fontSize: '13.5px', fontWeight: '900' }}>2. Modo lectura de documento</span>
+            </div>
+            <span style={{ fontSize: '11.5px', color: '#475569', lineHeight: 1.35 }}>
+              Extracción asistida por <strong>Gemini IA</strong> sobre 1, 2 o 3 partes PDF/imagen y asignación automática al cronómetro.
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Messages */}
+      {/* Alertas */}
       {errorMsg && (
         <div style={{
           display: 'flex',
           alignItems: 'center',
           gap: '8px',
           padding: '12px 14px',
-          borderRadius: 'var(--radius-sm)',
-          background: 'var(--color-danger-bg)',
-          color: 'var(--color-danger)',
+          borderRadius: '12px',
+          background: 'rgba(239, 68, 68, 0.09)',
+          color: '#dc2626',
           border: '1px solid rgba(239, 68, 68, 0.3)',
-          fontSize: '13px',
+          fontSize: '12.5px',
           fontWeight: '700'
         }}>
-          <AlertCircle size={16} />
+          <AlertCircle size={16} style={{ flexShrink: 0 }} />
           <span>{errorMsg}</span>
         </div>
       )}
@@ -460,162 +866,461 @@ export default function WordImporter({ onWorkoutPublished }) {
           alignItems: 'center',
           gap: '8px',
           padding: '12px 14px',
-          borderRadius: 'var(--radius-sm)',
-          background: 'var(--color-success-bg)',
+          borderRadius: '12px',
+          background: 'rgba(16, 185, 129, 0.1)',
           color: '#059669',
           border: '1px solid rgba(16, 185, 129, 0.3)',
-          fontSize: '13px',
+          fontSize: '12.5px',
           fontWeight: '700'
         }}>
-          <CheckCircle size={16} />
+          <CheckCircle size={16} style={{ flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
-      {/* Progress Banner while reading PNGs */}
       {isProcessing && (
         <div style={{
           background: '#ffffff',
-          border: '1.5px solid var(--brand-purple-border)',
-          borderRadius: 'var(--radius-md)',
-          padding: '16px 18px',
+          border: `1.5px solid ${LILAC_BORDER}`,
+          borderRadius: '14px',
+          padding: '14px 16px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '10px',
-          boxShadow: 'var(--shadow-sm)'
+          gap: '8px'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: '800', color: 'var(--brand-purple)' }}>
-              <Loader2 size={18} className="animate-spin" />
-              <span>{ocrStatusText || 'Leyendo archivo...'}</span>
-            </div>
-            {ocrProgress > 0 && (
-              <span style={{ fontSize: '12px', fontWeight: '900', color: 'var(--brand-purple)' }}>
-                {ocrProgress}%
-              </span>
-            )}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12.5px', fontWeight: '800', color: LILAC_PRIMARY }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Loader2 size={16} className="animate-spin" />
+              {statusText || 'Procesando...'}
+            </span>
+            {progressPct > 0 && <span>{progressPct}%</span>}
           </div>
-          <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: '#e2e8f0', overflow: 'hidden' }}>
-            <div style={{
-              width: `${Math.max(10, ocrProgress)}%`,
-              height: '100%',
-              background: 'var(--brand-gradient)',
-              borderRadius: '999px',
-              transition: 'width 0.2s ease'
-            }} />
+          <div style={{ width: '100%', height: '6px', borderRadius: '999px', background: '#e2e8f0', overflow: 'hidden' }}>
+            <div style={{ width: `${Math.max(15, progressPct)}%`, height: '100%', background: LILAC_PRIMARY, transition: 'width 0.2s ease' }} />
           </div>
         </div>
       )}
 
-      {/* Drop Zone */}
+      {/* Metadatos del entrenamiento */}
       {!parsedWorkout && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <label
-            onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
-            onDragLeave={() => setIsDragOver(false)}
-            onDrop={handleDrop}
+        <div style={{
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '16px',
+          padding: '14px 16px',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: '10px'
+        }}>
+          <div>
+            <label style={{ fontSize: '10.5px', fontWeight: '800', color: '#475569', display: 'block', marginBottom: '4px' }}>
+              TÍTULO DEL ENTRENAMIENTO
+            </label>
+            <input
+              type="text"
+              value={workoutTitle}
+              onChange={(e) => setWorkoutTitle(e.target.value)}
+              maxLength={120}
+              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12.5px', fontWeight: '700' }}
+            />
+          </div>
+
+          <div>
+            <label style={{ fontSize: '10.5px', fontWeight: '800', color: '#475569', display: 'block', marginBottom: '4px' }}>
+              COACH / PROGRAMADOR
+            </label>
+            <input
+              type="text"
+              value={coachName}
+              onChange={(e) => setCoachName(e.target.value)}
+              maxLength={80}
+              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12.5px', fontWeight: '700' }}
+            />
+          </div>
+
+          <div>
+            <label style={{ fontSize: '10.5px', fontWeight: '800', color: '#475569', display: 'block', marginBottom: '4px' }}>
+              DÍA DE SEMANA
+            </label>
+            <select
+              value={targetDayId}
+              onChange={(e) => setTargetDayId(e.target.value)}
+              style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12.5px', fontWeight: '700' }}
+            >
+              {DAYS_OF_WEEK.map(d => (
+                <option key={d.id} value={d.id}>{d.fullLabel}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {/* Estructura de 3 partes opcionales (Parte 1, Parte 2, Parte 3) */}
+      {!parsedWorkout && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+          {slots.map((slot, sIdx) => {
+            const hasFile = Boolean(slot.fileName);
+            return (
+              <div
+                key={slot.partIndex}
+                style={{
+                  background: '#ffffff',
+                  border: hasFile ? `1.5px solid ${LILAC_PRIMARY}` : '1.5px dashed #cbd5e1',
+                  borderRadius: '16px',
+                  padding: '14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{
+                    fontSize: '11px',
+                    fontWeight: '900',
+                    color: hasFile ? LILAC_PRIMARY : '#09090b',
+                    background: hasFile ? LILAC_SOFT : '#f1f5f9',
+                    padding: '3px 9px',
+                    borderRadius: '999px'
+                  }}>
+                    {slot.label}
+                  </span>
+
+                  {hasFile && (
+                    <button
+                      type="button"
+                      onClick={() => handleClearSlot(sIdx)}
+                      title="Quitar parte"
+                      style={{ color: '#ef4444', display: 'flex', alignItems: 'center', gap: '3px', fontSize: '11px', fontWeight: '700' }}
+                    >
+                      <Trash2 size={13} />
+                      <span>Quitar</span>
+                    </button>
+                  )}
+                </div>
+
+                {slot.pages.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{
+                      border: `2px solid ${LILAC_BORDER}`,
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                      background: '#f8fafc',
+                      maxHeight: '190px'
+                    }}>
+                      <img
+                        src={slot.pages[0]}
+                        alt={`Vista previa ${slot.label}`}
+                        style={{ width: '100%', height: '160px', objectFit: 'contain', display: 'block' }}
+                      />
+                    </div>
+                    <span style={{ fontSize: '11px', fontWeight: '700', color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {slot.fileName} ({slot.pages.length} pág.)
+                    </span>
+                  </div>
+                ) : hasFile ? (
+                  <div style={{ padding: '16px 10px', borderRadius: '10px', background: LILAC_SOFT, textAlign: 'center', fontSize: '12px', fontWeight: '700', color: LILAC_PRIMARY }}>
+                    <FileText size={20} style={{ margin: '0 auto 4px auto', display: 'block' }} />
+                    {slot.fileName}
+                  </div>
+                ) : (
+                  <label style={{
+                    padding: '20px 10px',
+                    borderRadius: '10px',
+                    background: '#f8fafc',
+                    textAlign: 'center',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}>
+                    <UploadCloud size={22} color={LILAC_PRIMARY} />
+                    <span style={{ fontSize: '12px', fontWeight: '800', color: '#09090b' }}>
+                      Subir PDF{importMode === 'document_read' ? ' / PNG / DOCX' : ''}
+                    </span>
+                    <span style={{ fontSize: '10.5px', color: '#64748b' }}>
+                      Máx. 10 MB · Opcional
+                    </span>
+                    <input
+                      type="file"
+                      accept={importMode === 'window' ? '.pdf,.png,.jpg,.jpeg,.webp' : '.pdf,.png,.jpg,.jpeg,.webp,.docx'}
+                      onChange={(e) => {
+                        handleSlotFileChange(sIdx, e.target.files);
+                        e.target.value = '';
+                      }}
+                      style={{ display: 'none' }}
+                      disabled={isProcessing}
+                    />
+                  </label>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* =====================================================================
+          CONTROLES DE MODO VENTANA: BLOQUES MANUALES + CRONOS ENCADENADOS
+         ===================================================================== */}
+      {importMode === 'window' && !parsedWorkout && (
+        <div style={{
+          background: '#ffffff',
+          border: `1.5px solid ${LILAC_BORDER}`,
+          borderRadius: '18px',
+          padding: '16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '14px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <h3 style={{ fontSize: '15px', fontWeight: '900', color: '#09090b', margin: 0 }}>
+                Bloques y cronómetros encadenados ({windowBlocks.length})
+              </h3>
+              <span style={{ fontSize: '11.5px', color: '#475569' }}>
+                Configura manualmente cada bloque/ejercicio (ej. Bloque D - Ejercicio 1) para que el alumno pulse <strong>Siguiente</strong> al terminar.
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAddWindowBlock}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '8px 13px',
+                borderRadius: '10px',
+                background: LILAC_SOFT,
+                border: `1px solid ${LILAC_BORDER}`,
+                color: LILAC_PRIMARY,
+                fontSize: '12px',
+                fontWeight: '800'
+              }}
+            >
+              <Plus size={14} />
+              <span>Añadir bloque</span>
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {windowBlocks.map((block, bIdx) => (
+              <div
+                key={block.id}
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '14px',
+                  padding: '14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{
+                    fontSize: '11px',
+                    fontWeight: '900',
+                    background: LILAC_PRIMARY,
+                    color: '#ffffff',
+                    padding: '4px 9px',
+                    borderRadius: '8px'
+                  }}>
+                    #{bIdx + 1}
+                  </span>
+
+                  <input
+                    type="text"
+                    value={block.name}
+                    onChange={(e) => handleUpdateWindowBlock(bIdx, { name: e.target.value })}
+                    placeholder="Ej: Bloque D - Ejercicio 1"
+                    style={{
+                      flex: 1,
+                      minWidth: '180px',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '13px',
+                      fontWeight: '800',
+                      color: '#09090b'
+                    }}
+                  />
+
+                  <select
+                    value={block.partIndex}
+                    onChange={(e) => handleUpdateWindowBlock(bIdx, { partIndex: Number(e.target.value) })}
+                    style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontWeight: '700' }}
+                  >
+                    <option value={1}>Asociado a Parte 1</option>
+                    <option value={2}>Asociado a Parte 2</option>
+                    <option value={3}>Asociado a Parte 3</option>
+                  </select>
+
+                  {windowBlocks.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveWindowBlock(bIdx)}
+                      style={{ color: '#ef4444', padding: '6px' }}
+                      title="Eliminar bloque"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px' }}>
+                  <textarea
+                    rows={2}
+                    value={block.exercisesText}
+                    onChange={(e) => handleUpdateWindowBlock(bIdx, { exercisesText: e.target.value })}
+                    placeholder="Ejercicios (1 por línea, opcional si se leen directo en el PDF enmarcado)"
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '12px',
+                      resize: 'vertical'
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={block.notes}
+                    onChange={(e) => handleUpdateWindowBlock(bIdx, { notes: e.target.value })}
+                    placeholder="Objetivo o indicación breve (ej. RIR 2, mantener ritmo)"
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '12px'
+                    }}
+                  />
+                </div>
+
+                <BlockTimerEditor
+                  groupTimer={block.groupTimer}
+                  onUpdate={(patch) => handleUpdateWindowBlockTimer(bIdx, patch)}
+                />
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePublishWindowWorkout}
+            disabled={isProcessing || activeSlotsCount === 0}
             style={{
+              width: '100%',
+              padding: '14px',
+              borderRadius: '14px',
+              background: activeSlotsCount === 0 ? '#cbd5e1' : LILAC_PRIMARY,
+              color: '#ffffff',
+              fontSize: '14px',
+              fontWeight: '900',
               display: 'flex',
-              flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '12px',
-              padding: '38px 20px',
-              borderRadius: 'var(--radius-lg)',
-              border: isDragOver ? '2.5px dashed var(--brand-purple)' : '2px dashed rgba(88, 50, 230, 0.4)',
-              background: isDragOver ? 'var(--brand-purple-tint)' : '#ffffff',
-              cursor: isProcessing ? 'wait' : 'pointer',
-              textAlign: 'center',
-              transition: 'all var(--transition-fast)'
+              gap: '8px',
+              cursor: activeSlotsCount === 0 ? 'not-allowed' : 'pointer',
+              boxShadow: activeSlotsCount === 0 ? 'none' : '0 6px 18px rgba(112, 40, 216, 0.25)'
             }}
           >
-            <div style={{
-              width: '62px',
-              height: '62px',
-              borderRadius: '50%',
-              background: 'var(--brand-purple-tint)',
+            <CheckCircle size={18} />
+            <span>
+              Guardar y Publicar ({activeSlotsCount} parte{activeSlotsCount === 1 ? '' : 's'} PDF · Modo Ventana)
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* =====================================================================
+          CONTROLES DE MODO LECTURA DE DOCUMENTO (GEMINI IA + TEXTO)
+         ===================================================================== */}
+      {importMode === 'document_read' && !parsedWorkout && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <button
+            type="button"
+            onClick={handleAnalyzeDocumentParts}
+            disabled={isProcessing || activeSlotsCount === 0}
+            style={{
+              width: '100%',
+              padding: '14px',
+              borderRadius: '14px',
+              background: activeSlotsCount === 0 ? '#cbd5e1' : LILAC_PRIMARY,
+              color: '#ffffff',
+              fontSize: '14px',
+              fontWeight: '900',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--brand-purple)'
-            }}>
-              <ImageIcon size={30} />
-            </div>
-
-            <div>
-              <span style={{ fontSize: '15.5px', fontWeight: '900', color: 'var(--text-primary)', display: 'block' }}>
-                Arrastra o selecciona tus fichas PNG / JPG (Gemini Vision IA) o tu PDF original
-              </span>
-              <span style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '4px', display: 'block' }}>
-                Puedes elegir las 3 partes PNG a la vez (Parte 1/3, 2/3 y 3/3) o el PDF completo (máx. 10 MB).
-              </span>
-            </div>
-
-            <input
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.txt"
-              multiple
-              onChange={handleFileUpload}
-              style={{ display: 'none' }}
-              disabled={isProcessing}
-            />
-
-            <span className="btn-primary" style={{ padding: '10px 20px', fontSize: '12.5px', pointerEvents: 'none' }}>
-              <UploadCloud size={16} />
-              <span>{isProcessing ? 'Extrayendo ejercicios...' : 'Seleccionar PDF Original, PNG o Word'}</span>
+              gap: '8px',
+              cursor: activeSlotsCount === 0 ? 'not-allowed' : 'pointer',
+              boxShadow: activeSlotsCount === 0 ? 'none' : '0 6px 18px rgba(112, 40, 216, 0.25)'
+            }}
+          >
+            <Sparkles size={17} />
+            <span>
+              {isProcessing
+                ? 'Leyendo con Gemini Vision IA...'
+                : `Leer ${activeSlotsCount || 0} parte(s) con Gemini IA`}
             </span>
-          </label>
+          </button>
 
-          {/* Alternative: Paste text */}
           <div style={{
             background: '#ffffff',
-            borderRadius: 'var(--radius-md)',
-            border: '1px solid var(--border-subtle)',
-            padding: '14px 16px',
+            borderRadius: '14px',
+            border: '1px solid #e2e8f0',
+            padding: '12px 16px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '12px'
+            gap: '10px'
           }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileText size={16} color="var(--brand-purple)" />
-                <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>
-                  ¿Prefieres copiar y pegar el texto manualmente?
-                </span>
-              </div>
+              <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#09090b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <ImageIcon size={15} color={LILAC_PRIMARY} />
+                ¿Prefieres pegar el texto manualmente?
+              </span>
               <button
                 type="button"
-                onClick={() => setShowPasteArea(!showPasteArea)}
-                style={{ fontSize: '12px', fontWeight: '800', color: 'var(--brand-purple)' }}
+                onClick={() => setShowPasteArea(v => !v)}
+                style={{ fontSize: '12px', fontWeight: '800', color: LILAC_PRIMARY }}
               >
                 {showPasteArea ? 'Ocultar' : 'Pegar texto'}
               </button>
             </div>
 
             {showPasteArea && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <textarea
-                  rows={7}
-                  placeholder="Pega aquí el texto de tu rutina..."
+                  rows={5}
                   value={pastedText}
                   onChange={(e) => setPastedText(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '12px',
-                    borderRadius: 'var(--radius-sm)',
-                    background: 'var(--bg-secondary)',
-                    border: '1px solid var(--border-subtle)',
-                    fontSize: '12.5px',
-                    lineHeight: 1.5,
-                    fontFamily: 'monospace'
-                  }}
+                  placeholder="Pega aquí el texto de tu rutina..."
+                  style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px', fontFamily: 'monospace' }}
                 />
-                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                  <button type="button" onClick={handleLoadSample} className="btn-secondary" style={{ fontSize: '12px', padding: '8px 12px' }}>
-                    Cargar plantilla de ejemplo
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setPastedText(SAMPLE_WORD_TEXT.trim())}
+                    className="btn-secondary"
+                    style={{ fontSize: '11.5px', padding: '7px 12px' }}
+                  >
+                    Cargar ejemplo
                   </button>
-                  <button type="button" onClick={handleProcessPastedText} className="btn-primary" style={{ fontSize: '12px', padding: '8px 16px' }} disabled={isProcessing}>
-                    Analizar Texto ⚡
+                  <button
+                    type="button"
+                    onClick={handleProcessPastedText}
+                    style={{
+                      fontSize: '11.5px',
+                      padding: '7px 14px',
+                      borderRadius: '8px',
+                      background: LILAC_PRIMARY,
+                      color: '#ffffff',
+                      fontWeight: '800'
+                    }}
+                  >
+                    Analizar texto
                   </button>
                 </div>
               </div>
@@ -625,696 +1330,118 @@ export default function WordImporter({ onWorkoutPublished }) {
       )}
 
       {/* =====================================================================
-          VISTA PREVIA EN FORMATO FICHA + CONFIGURACIÓN DE CRONO POR BLOQUE
+          VISTA PREVIA EDITABLE TRAS MODO LECTURA DE DOCUMENTO
          ===================================================================== */}
       {parsedWorkout && (
         <div style={{
           background: '#ffffff',
-          borderRadius: 'var(--radius-lg)',
-          border: '1.5px solid var(--brand-purple-border)',
-          padding: '20px',
+          borderRadius: '18px',
+          border: `1.5px solid ${LILAC_BORDER}`,
+          padding: '18px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '16px',
-          boxShadow: 'var(--shadow-md)'
+          gap: '14px'
         }}>
-          {/* Top Review Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <CheckCircle size={22} color="#059669" />
-              <div>
-                <span style={{ fontSize: '15.5px', fontWeight: '900', color: 'var(--text-primary)', display: 'block' }}>
-                  {isIronCardPreview
-                    ? 'Ficha Iron Program Detectada — Solo ajusta el Cronómetro por Bloque'
-                    : 'Vista Previa de la Rutina y Cronómetros por Bloque'}
-                </span>
-                {uploadedFileInfo && (
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                    Origen: {uploadedFileInfo.name} ({uploadedFileInfo.count || 1} archivo(s))
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <label style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 12px',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--brand-purple-tint)',
-                border: '1px solid var(--brand-purple-border)',
-                color: 'var(--brand-purple)',
-                fontSize: '11.5px',
-                fontWeight: '800',
-                cursor: 'pointer'
-              }}>
-                <Plus size={14} />
-                <span>Añadir otra parte PNG</span>
-                <input
-                  type="file"
-                  accept=".png,.jpg,.jpeg,.webp"
-                  multiple
-                  onChange={handleAppendPngUpload}
-                  style={{ display: 'none' }}
-                  disabled={isProcessing}
-                />
-              </label>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setParsedWorkout(null);
-                  setUploadedFileInfo(null);
-                }}
-                className="btn-secondary"
-                style={{ fontSize: '11.5px', padding: '7px 12px' }}
-              >
-                Cancelar / Subir otra
-              </button>
-            </div>
-          </div>
-
-          {/* Cabecera estilo PNG editable */}
-          <div style={{
-            background: '#13233A',
-            color: '#ffffff',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px'
-          }}>
-            <span style={{ fontSize: '10.5px', fontWeight: '800', letterSpacing: '0.08em', color: '#94a3b8', textTransform: 'uppercase' }}>
-              {parsedWorkout.timerSettings?.brandHeader || 'HIFT IRON BOX / IRON PROGRAM'}
-            </span>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
-              <input
-                type="text"
-                value={parsedWorkout.title}
-                onChange={(e) => setParsedWorkout({ ...parsedWorkout, title: e.target.value })}
-                style={{
-                  background: 'rgba(255,255,255,0.1)',
-                  border: '1px solid rgba(255,255,255,0.22)',
-                  borderRadius: '8px',
-                  padding: '8px 12px',
-                  fontSize: '18px',
-                  fontWeight: '900',
-                  color: '#ffffff',
-                  outline: 'none'
-                }}
-              />
-              <input
-                type="text"
-                value={parsedWorkout.subtitle || parsedWorkout.timerSettings?.sessionMeta || ''}
-                onChange={(e) => setParsedWorkout({
-                  ...parsedWorkout,
-                  subtitle: e.target.value,
-                  timerSettings: { ...(parsedWorkout.timerSettings || {}), sessionMeta: e.target.value }
-                })}
-                placeholder="Ej: SEMANA 1 · SESIÓN 01"
-                style={{
-                  background: 'rgba(255,255,255,0.08)',
-                  border: '1px solid rgba(255,255,255,0.18)',
-                  borderRadius: '8px',
-                  padding: '8px 12px',
-                  fontSize: '12.5px',
-                  fontWeight: '800',
-                  color: '#e2e8f0',
-                  outline: 'none'
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Metadatos rápidos: Zona, Grupo muscular, Día, Duración */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
             <div>
-              <label style={{ fontSize: '10.5px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
-                ZONA DE LA APP
-              </label>
-              <select
-                value={parsedWorkout.zone || 'traditional'}
-                onChange={(e) => setParsedWorkout({ ...parsedWorkout, zone: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', fontSize: '12px', fontWeight: '700' }}
-              >
-                <option value="traditional">🏋️ Gimnasio / Iron Program</option>
-                <option value="competitors">🔥 Competidores (CrossFit)</option>
-              </select>
-            </div>
-
-            <div>
-              <label style={{ fontSize: '10.5px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
-                GRUPO MUSCULAR
-              </label>
-              <select
-                value={parsedWorkout.muscleGroup || 'full_body'}
-                onChange={(e) => setParsedWorkout({ ...parsedWorkout, muscleGroup: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', fontSize: '12px', fontWeight: '700' }}
-              >
-                <option value="full_body">Full Body (Cuerpo Entero)</option>
-                <option value="legs_glutes">Pierna y Glúteo</option>
-                <option value="chest_triceps">Pecho y Tríceps</option>
-                <option value="back_shoulders">Espalda y Hombros</option>
-                <option value="biceps_triceps">Bíceps y Tríceps</option>
-                <option value="core_mobility">Core y Movilidad</option>
-              </select>
-            </div>
-
-            <div>
-              <label style={{ fontSize: '10.5px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
-                DÍA POR DEFECTO
-              </label>
-              <select
-                value={parsedWorkout.dayId || 'mon'}
-                onChange={(e) => setParsedWorkout({ ...parsedWorkout, dayId: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', fontSize: '12px', fontWeight: '700' }}
-              >
-                {DAYS_OF_WEEK.map(d => (
-                  <option key={d.id} value={d.id}>{d.fullLabel}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label style={{ fontSize: '10.5px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
-                DURACIÓN TOTAL
-              </label>
-              <input
-                type="text"
-                value={parsedWorkout.duration || '50 MIN'}
-                onChange={(e) => setParsedWorkout({ ...parsedWorkout, duration: e.target.value })}
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', fontSize: '12px', fontWeight: '700' }}
-              />
-            </div>
-          </div>
-
-          {/* =================================================================
-              BLOQUES EXTRAÍDOS (CON COLOR REAL DEL PNG + CRONO 1-CLIC POR BLOQUE)
-             ================================================================= */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: '12px', fontWeight: '900', color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                BLOQUES DE LA FICHA ({parsedWorkout.sections?.length || 0}) — CONFIGURA EL CRONO DE CADA UNO
+              <span style={{ fontSize: '11px', fontWeight: '900', color: LILAC_PRIMARY, textTransform: 'uppercase' }}>
+                LECTURA DE DOCUMENTO COMPLETA
               </span>
+              <h3 style={{ fontSize: '16px', fontWeight: '900', color: '#09090b', margin: 0 }}>
+                Revisa bloques y ajusta el cronómetro antes de publicar
+              </h3>
             </div>
-
-            {parsedWorkout.sections?.map((section, sIdx) => {
-              const blockColor = section.headerColor || '#13233A';
-              const gt = section.groupTimer || { type: 'rest', seconds: 90, minutes: 12, rounds: 4 };
-              const blockMode = gt.type || 'none';
-
-              return (
-                <div
-                  key={sIdx}
-                  style={{
-                    background: '#f8fafc',
-                    borderRadius: '16px',
-                    border: '1px solid #e2e8f0',
-                    overflow: 'hidden',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px',
-                    paddingBottom: '12px'
-                  }}
-                >
-                  {/* Banner de color exacto del bloque */}
-                  <div style={{
-                    background: blockColor,
-                    color: '#ffffff',
-                    padding: '12px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px'
-                  }}>
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      <input
-                        type="text"
-                        value={section.name}
-                        onChange={(e) => handleUpdateSectionField(sIdx, 'name', e.target.value)}
-                        style={{
-                          background: 'rgba(255,255,255,0.12)',
-                          border: '1px solid rgba(255,255,255,0.2)',
-                          borderRadius: '6px',
-                          padding: '4px 8px',
-                          fontSize: '13.5px',
-                          fontWeight: '900',
-                          color: '#ffffff',
-                          outline: 'none'
-                        }}
-                      />
-                      <input
-                        type="text"
-                        value={section.subtitle || ''}
-                        onChange={(e) => handleUpdateSectionField(sIdx, 'subtitle', e.target.value)}
-                        placeholder="Subtítulo del bloque (opcional)..."
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          padding: '2px 4px',
-                          fontSize: '11.5px',
-                          fontWeight: '600',
-                          color: 'rgba(255,255,255,0.88)',
-                          outline: 'none'
-                        }}
-                      />
-                    </div>
-
-                    {parsedWorkout.sections.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSection(sIdx)}
-                        title="Eliminar este bloque"
-                        style={{
-                          background: 'rgba(255,255,255,0.15)',
-                          color: '#ffffff',
-                          borderRadius: '8px',
-                          padding: '6px',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* CONFIGURADOR DE CRONÓMETRO EN 1 CLIC PARA ESTE BLOQUE */}
-                  <div style={{
-                    margin: '0 12px',
-                    background: '#ffffff',
-                    border: '1.5px solid rgba(2, 132, 199, 0.28)',
-                    borderRadius: '12px',
-                    padding: '10px 12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '900', color: '#0284c7', textTransform: 'uppercase' }}>
-                        <Timer size={14} color="#0284c7" />
-                        <span>Cronómetro del Bloque:</span>
-                      </span>
-                      <span style={{
-                        fontSize: '11px',
-                        fontWeight: '800',
-                        padding: '2px 9px',
-                        borderRadius: '999px',
-                        background: blockMode === 'none' ? '#f1f5f9' : 'rgba(2, 132, 199, 0.12)',
-                        color: blockMode === 'none' ? '#64748b' : '#0284c7'
-                      }}>
-                        {buildBlockTimerLabel(gt)}
-                      </span>
-                    </div>
-
-                    {/* 7 Botones Directos de Modalidad */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(74px, 1fr))', gap: '5px' }}>
-                      {[
-                        { id: 'none', label: 'Sin Crono' },
-                        { id: 'rest', label: 'Descanso' },
-                        { id: 'interval', label: 'Intervalo' },
-                        { id: 'fortime', label: 'FOR TIME' },
-                        { id: 'amrap', label: 'AMRAP' },
-                        { id: 'emom', label: 'EMOM' },
-                        { id: 'tabata', label: 'TABATA' }
-                      ].map(opt => {
-                        const active = blockMode === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => handleUpdateBlockTimer(sIdx, { type: opt.id })}
-                            style={{
-                              padding: '6px 4px',
-                              borderRadius: '7px',
-                              border: active ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
-                              background: active ? '#0284c7' : '#f8fafc',
-                              color: active ? '#ffffff' : 'var(--text-secondary)',
-                              fontSize: '10.5px',
-                              fontWeight: '800',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Opciones rápidas según tipo */}
-                    {blockMode === 'rest' && (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>Tiempo:</span>
-                          {[
-                            { sec: 45, l: '45s' },
-                            { sec: 60, l: '60s' },
-                            { sec: 90, l: '90s' },
-                            { sec: 120, l: '2 min' },
-                            { sec: 180, l: '3 min' }
-                          ].map(o => (
-                            <button
-                              key={o.sec}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { seconds: o.sec })}
-                              style={{
-                                padding: '3px 9px',
-                                borderRadius: '999px',
-                                border: Number(gt.seconds) === o.sec ? '1.5px solid var(--brand-purple)' : '1px solid var(--border-subtle)',
-                                background: Number(gt.seconds) === o.sec ? 'var(--brand-purple-tint)' : '#f8fafc',
-                                color: Number(gt.seconds) === o.sec ? 'var(--brand-purple)' : 'var(--text-secondary)',
-                                fontSize: '11px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {o.l}
-                            </button>
-                          ))}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <input
-                            type="number"
-                            min="5"
-                            max="600"
-                            step="5"
-                            value={gt.seconds || 60}
-                            onChange={(e) => handleUpdateBlockTimer(sIdx, { seconds: Number(e.target.value) || 60 })}
-                            style={{ width: '54px', padding: '3px 6px', borderRadius: '6px', border: '1px solid var(--border-subtle)', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
-                          />
-                          <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', fontWeight: '700' }}>seg</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {blockMode === 'interval' && (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>Cada:</span>
-                          {[
-                            { sec: 60, l: '1:00' },
-                            { sec: 90, l: '1:30' },
-                            { sec: 120, l: '2:00' },
-                            { sec: 150, l: '2:30' },
-                            { sec: 180, l: '3:00' }
-                          ].map(o => (
-                            <button
-                              key={o.sec}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { seconds: o.sec })}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '999px',
-                                border: Number(gt.seconds) === o.sec ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
-                                background: Number(gt.seconds) === o.sec ? 'rgba(2, 132, 199, 0.14)' : '#f8fafc',
-                                color: Number(gt.seconds) === o.sec ? '#0284c7' : 'var(--text-secondary)',
-                                fontSize: '11px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {o.l}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>Rondas:</span>
-                          {[4, 6, 8, 10].map(r => (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { rounds: r })}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '999px',
-                                border: Number(gt.rounds) === r ? '1.5px solid var(--brand-purple)' : '1px solid var(--border-subtle)',
-                                background: Number(gt.rounds) === r ? 'var(--brand-purple-tint)' : '#f8fafc',
-                                color: Number(gt.rounds) === r ? 'var(--brand-purple)' : 'var(--text-secondary)',
-                                fontSize: '11px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              ×{r}
-                            </button>
-                          ))}
-                          <input
-                            type="number"
-                            min="1"
-                            max="30"
-                            value={gt.rounds || 4}
-                            onChange={(e) => handleUpdateBlockTimer(sIdx, { rounds: Number(e.target.value) || 4 })}
-                            style={{ width: '46px', padding: '3px 5px', borderRadius: '6px', border: '1px solid var(--border-subtle)', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {(blockMode === 'fortime' || blockMode === 'amrap') && (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>
-                            {blockMode === 'fortime' ? 'Time Cap:' : 'Minutos:'}
-                          </span>
-                          {[6, 8, 10, 12, 15, 20, 25].map(m => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { minutes: m, seconds: m * 60 })}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '999px',
-                                border: Number(gt.minutes) === m ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
-                                background: Number(gt.minutes) === m ? 'rgba(2, 132, 199, 0.14)' : '#f8fafc',
-                                color: Number(gt.minutes) === m ? '#0284c7' : 'var(--text-secondary)',
-                                fontSize: '11px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {m}&apos;
-                            </button>
-                          ))}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <input
-                            type="number"
-                            min="1"
-                            max="120"
-                            value={gt.minutes || 12}
-                            onChange={(e) => {
-                              const m = Number(e.target.value) || 12;
-                              handleUpdateBlockTimer(sIdx, { minutes: m, seconds: m * 60 });
-                            }}
-                            style={{ width: '50px', padding: '3px 5px', borderRadius: '6px', border: '1px solid var(--border-subtle)', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
-                          />
-                          <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', fontWeight: '700' }}>min</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {blockMode === 'emom' && (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>Total:</span>
-                          {[4, 8, 10, 12, 15, 16, 20].map(m => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { minutes: m, seconds: m * 60 })}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '999px',
-                                border: Number(gt.minutes) === m ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
-                                background: Number(gt.minutes) === m ? 'rgba(2, 132, 199, 0.14)' : '#f8fafc',
-                                color: Number(gt.minutes) === m ? '#0284c7' : 'var(--text-secondary)',
-                                fontSize: '11px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {m}&apos;
-                            </button>
-                          ))}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          {[1, 2, 3].map(intv => (
-                            <button
-                              key={intv}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { emomIntervalMinutes: intv })}
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '999px',
-                                border: Number(gt.emomIntervalMinutes || 1) === intv ? '1.5px solid var(--brand-purple)' : '1px solid var(--border-subtle)',
-                                background: Number(gt.emomIntervalMinutes || 1) === intv ? 'var(--brand-purple-tint)' : '#f8fafc',
-                                color: Number(gt.emomIntervalMinutes || 1) === intv ? 'var(--brand-purple)' : 'var(--text-secondary)',
-                                fontSize: '10.5px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              Cada {intv}&apos;
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {blockMode === 'tabata' && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-                        {[
-                          { label: 'Clásico 8×(20s/10s)', r: 8, w: 20, rst: 10 },
-                          { label: '10×(20s/10s)', r: 10, w: 20, rst: 10 },
-                          { label: 'HIIT 8×(30s/15s)', r: 8, w: 30, rst: 15 },
-                          { label: '8×(40s/20s)', r: 8, w: 40, rst: 20 }
-                        ].map((tb, idx) => {
-                          const isMatch =
-                            Number(gt.rounds) === tb.r &&
-                            Number(gt.tabataWorkSeconds) === tb.w &&
-                            Number(gt.tabataRestSeconds) === tb.rst;
-                          return (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => handleUpdateBlockTimer(sIdx, { rounds: tb.r, tabataWorkSeconds: tb.w, tabataRestSeconds: tb.rst })}
-                              style={{
-                                padding: '3px 9px',
-                                borderRadius: '999px',
-                                border: isMatch ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
-                                background: isMatch ? 'rgba(2, 132, 199, 0.14)' : '#f8fafc',
-                                color: isMatch ? '#0284c7' : 'var(--text-secondary)',
-                                fontSize: '11px',
-                                fontWeight: '800',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {tb.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Tarjetas numeradas de pasos (editables por si el coach quiere corregir alguna palabra) */}
-                  <div style={{ padding: '0 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {section.exercises?.map((ex, eIdx) => (
-                      <div
-                        key={eIdx}
-                        style={{
-                          background: '#ffffff',
-                          borderRadius: '12px',
-                          border: '1px solid #e2e8f0',
-                          padding: '10px 12px',
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: '10px'
-                        }}
-                      >
-                        <div style={{
-                          width: '26px',
-                          height: '26px',
-                          borderRadius: '7px',
-                          background: blockColor,
-                          color: '#ffffff',
-                          fontSize: '12px',
-                          fontWeight: '900',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                          marginTop: '2px'
-                        }}>
-                          {eIdx + 1}
-                        </div>
-
-                        <textarea
-                          rows={ex.name.length > 95 ? 3 : 2}
-                          value={ex.name}
-                          onChange={(e) => handleUpdateStepText(sIdx, eIdx, e.target.value)}
-                          style={{
-                            flex: 1,
-                            border: 'none',
-                            outline: 'none',
-                            background: 'transparent',
-                            fontSize: '13px',
-                            lineHeight: 1.45,
-                            fontWeight: '600',
-                            color: '#1e293b',
-                            resize: 'vertical'
-                          }}
-                        />
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveStep(sIdx, eIdx)}
-                          title="Quitar paso"
-                          style={{ color: '#94a3b8', padding: '4px', cursor: 'pointer' }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
-
-                    <button
-                      type="button"
-                      onClick={() => handleAddStep(sIdx)}
-                      style={{
-                        padding: '6px',
-                        borderRadius: '8px',
-                        border: '1px dashed #cbd5e1',
-                        background: '#ffffff',
-                        color: 'var(--text-secondary)',
-                        fontSize: '11.5px',
-                        fontWeight: '700',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '4px',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <Plus size={13} />
-                      <span>Añadir paso a este bloque</span>
-                    </button>
-
-                    {/* Caja informativa menta si la ficha la tenía */}
-                    {section.callout && (section.callout.title || section.callout.text) && (
-                      <div style={{
-                        background: '#E6F4F3',
-                        border: '1px solid #C2E5E2',
-                        borderRadius: '12px',
-                        padding: '12px 14px',
-                        marginTop: '4px'
-                      }}>
-                        <div style={{ fontSize: '13px', fontWeight: '900', color: '#136F78', marginBottom: '4px' }}>
-                          {section.callout.title}
-                        </div>
-                        <div style={{ fontSize: '12.5px', color: '#1e293b', lineHeight: 1.45 }}>
-                          {section.callout.text}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Publish CTA */}
-          <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
             <button
               type="button"
-              onClick={handlePublish}
-              className="btn-primary"
-              style={{ flex: 1, padding: '14px 20px', fontSize: '14px', fontWeight: '900' }}
+              onClick={() => setParsedWorkout(null)}
+              className="btn-secondary"
+              style={{ fontSize: '11.5px', padding: '7px 12px' }}
             >
-              Guardar y Publicar Ficha en el Catálogo 🚀
+              Volver a las 3 partes
             </button>
           </div>
+
+          <input
+            type="text"
+            value={parsedWorkout.title}
+            onChange={(e) => setParsedWorkout({ ...parsedWorkout, title: e.target.value })}
+            style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1.5px solid #cbd5e1', fontSize: '15px', fontWeight: '900', color: '#09090b' }}
+          />
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {parsedWorkout.sections?.map((sec, sIdx) => (
+              <div key={sIdx} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <input
+                    type="text"
+                    value={sec.name}
+                    onChange={(e) => {
+                      const next = parsedWorkout.sections.map((item, i) => (i === sIdx ? { ...item, name: e.target.value } : item));
+                      setParsedWorkout({ ...parsedWorkout, sections: next });
+                    }}
+                    style={{ flex: 1, padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: '900', fontSize: '13px', color: '#09090b' }}
+                  />
+                  {parsedWorkout.sections.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setParsedWorkout({ ...parsedWorkout, sections: parsedWorkout.sections.filter((_, i) => i !== sIdx) })}
+                      style={{ color: '#ef4444' }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  {(sec.exercises || []).map((ex, eIdx) => (
+                    <input
+                      key={eIdx}
+                      type="text"
+                      value={ex.name}
+                      onChange={(e) => {
+                        const next = parsedWorkout.sections.map((item, i) => {
+                          if (i !== sIdx) return item;
+                          return {
+                            ...item,
+                            exercises: item.exercises.map((x, xi) => (xi === eIdx ? { ...x, name: e.target.value } : x))
+                          };
+                        });
+                        setParsedWorkout({ ...parsedWorkout, sections: next });
+                      }}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '12.5px', background: '#ffffff' }}
+                    />
+                  ))}
+                </div>
+
+                <BlockTimerEditor
+                  groupTimer={sec.groupTimer}
+                  onUpdate={(patch) => handleUpdateParsedBlockTimer(sIdx, patch)}
+                />
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePublishParsedWorkout}
+            style={{
+              width: '100%',
+              padding: '14px',
+              borderRadius: '14px',
+              background: LILAC_PRIMARY,
+              color: '#ffffff',
+              fontSize: '14px',
+              fontWeight: '900',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              boxShadow: '0 6px 18px rgba(112, 40, 216, 0.25)'
+            }}
+          >
+            <ChevronRight size={17} />
+            <span>Publicar entrenamiento en {targetZone === 'competitors' ? 'Competidores' : 'Gimnasio'}</span>
+          </button>
         </div>
       )}
     </div>

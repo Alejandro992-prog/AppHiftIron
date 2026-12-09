@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 .env
+.env.*
+!.env.example
 .env*.local
 
 # Editor directories and files
@@ -32,9 +34,8 @@ android/app/build/
 android/local.properties
 android/*.iml
 android/app/*.iml
+*.jks
+*.keystore
 
 # Vercel
-.vercel
-
-
 .vercel

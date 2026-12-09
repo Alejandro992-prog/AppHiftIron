@@ -18,8 +18,10 @@ import InstagramStoryModal from './components/social/InstagramStoryModal';
 import ReadinessCheckinModal from './components/readiness/ReadinessCheckinModal';
 import PrivacyAndDataModal from './components/privacy/PrivacyAndDataModal';
 import BrandLogo from './components/common/BrandLogo';
+import CompetitorOnboardingGate from './components/auth/CompetitorOnboardingGate';
+import GymPaymentPlaceholderGate from './components/auth/GymPaymentPlaceholderGate';
 import { detectCoachWebPortal } from './utils/portalMode';
-import { Sparkles, Monitor } from 'lucide-react';
+import { Sparkles, Monitor, Clock } from 'lucide-react';
 
 function MainApp() {
   const { 
@@ -28,6 +30,9 @@ function MainApp() {
     isAdmin, 
     isLoadingAuth, 
     isImpersonatingAthlete, 
+    userEnvironment,
+    requiresCompetitorOnboarding,
+    gymTrialState,
     revertToCoach,
     isRecoveryMode
   } = useAuth();
@@ -121,12 +126,50 @@ function MainApp() {
     } catch {}
   }, []);
 
-  // When a new user logs in, ensure athletes land on 'hub' and coaches on 'admin'
+  // When a new user logs in, route admins to 'admin' and isolated-environment athletes directly to their environment
   const [prevUserId, setPrevUserId] = useState(currentUser?.id);
   if (currentUser && currentUser.id !== prevUserId) {
     setPrevUserId(currentUser.id);
-    setActiveTab(isAdmin ? 'admin' : 'hub');
+    if (isAdmin && !isImpersonatingAthlete) {
+      setActiveTab('admin');
+    } else {
+      setActiveTab('workouts');
+    }
   }
+
+  const isSingleEnvAthlete = Boolean(
+    isAuthenticated &&
+    (!isAdmin || isImpersonatingAthlete) &&
+    (userEnvironment === 'competitors' || userEnvironment === 'traditional')
+  );
+
+  // Aislamiento estricto de entorno y ruta URL (/competidores vs /gimnasio)
+  useEffect(() => {
+    if (!isAuthenticated || !isSingleEnvAthlete) return;
+    if (userEnvironment === 'competitors') {
+      if (activeZone !== 'competitors') setActiveZone('competitors');
+      if (activeTab === 'hub' || activeTab === 'admin') setActiveTab('workouts');
+      try {
+        if (
+          window.location.protocol.startsWith('http') &&
+          !window.location.pathname.toLowerCase().startsWith('/competidores')
+        ) {
+          window.history.replaceState(window.history.state, '', '/competidores');
+        }
+      } catch {}
+    } else if (userEnvironment === 'traditional') {
+      if (activeZone !== 'traditional') setActiveZone('traditional');
+      if (activeTab === 'hub' || activeTab === 'admin') setActiveTab('workouts');
+      try {
+        if (
+          window.location.protocol.startsWith('http') &&
+          !window.location.pathname.toLowerCase().startsWith('/gimnasio')
+        ) {
+          window.history.replaceState(window.history.state, '', '/gimnasio');
+        }
+      } catch {}
+    }
+  }, [isAuthenticated, isSingleEnvAthlete, userEnvironment, activeZone, activeTab, setActiveZone]);
 
   // Historial y botón "Atrás" del móvil (Android/iOS Swipe): evita cerrar la app por error
   useEffect(() => {
@@ -148,16 +191,19 @@ function MainApp() {
         setActiveWorkoutDetail(null);
         return;
       }
-      // Si está en otra pestaña que no sea el hub principal, volver al hub
-      if (activeTab !== 'hub') {
-        setActiveTab('hub');
-        setActiveZone('dashboard');
+      // Si está en otra pestaña, volver a su entorno principal o al hub
+      const defaultTab = isSingleEnvAthlete ? 'workouts' : 'hub';
+      if (activeTab !== defaultTab) {
+        setActiveTab(defaultTab);
+        if (!isSingleEnvAthlete) {
+          setActiveZone('dashboard');
+        }
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [activeWorkoutDetail, isProfileModalOpen, isPrivacyModalOpen, activeTab, setActiveZone, setActiveWorkoutDetail]);
+  }, [activeWorkoutDetail, isProfileModalOpen, isPrivacyModalOpen, activeTab, isSingleEnvAthlete, setActiveZone, setActiveWorkoutDetail]);
 
   // Pantalla de carga mientras se valida la sesión con Supabase Auth
   if (isLoadingAuth) {
@@ -201,8 +247,32 @@ function MainApp() {
     return isCoachWebMode ? <CoachWebLogin /> : <LoginScreen />;
   }
 
-  // Si estamos en el Portal Web de Escritorio del Coach y no está activo el simulador móvil
-  if (isCoachWebMode && !isMobileSimulatorOpen) {
+  // GATE 1: Onboarding obligatorio para Competidores antes de desbloquear la app
+  if (requiresCompetitorOnboarding) {
+    return <CompetitorOnboardingGate />;
+  }
+
+  // GATE 2: Bloqueo automático en día 15+ de trial en Gimnasio (redirige a placeholder de pasarela de pago)
+  if ((!isAdmin || isImpersonatingAthlete) && userEnvironment === 'traditional' && gymTrialState?.isExpired) {
+    return (
+      <>
+        <GymPaymentPlaceholderGate onOpenPrivacy={() => setIsPrivacyModalOpen(true)} />
+        {isPrivacyModalOpen && (
+          <PrivacyAndDataModal
+            isOpen={isPrivacyModalOpen}
+            onClose={() => setIsPrivacyModalOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  const isExplicitCoachPath =
+    typeof window !== 'undefined' &&
+    window.location.pathname.toLowerCase().startsWith('/coach');
+
+  // Si estamos en el Portal Web de Escritorio del Coach (solo para Coach o ruta explícita /coach)
+  if (isCoachWebMode && !isMobileSimulatorOpen && (isAdmin || isExplicitCoachPath)) {
     return (
       <>
         <CoachWebPortal
@@ -356,29 +426,51 @@ function MainApp() {
         )}
 
         {/* Invited user profile completion alert banner */}
-        {currentUser?.status === 'invited' && (
+        {currentUser?.status === 'invited' && !requiresCompetitorOnboarding && (
           <div 
             onClick={() => {
               setIsProfileModalOpen(true);
               window.history.pushState({ screen: 'profileModal' }, '');
             }}
             style={{
-              background: 'linear-gradient(135deg, rgba(255, 45, 120, 0.2) 0%, rgba(168, 85, 247, 0.2) 100%)',
-              borderBottom: '1px solid rgba(255, 45, 120, 0.3)',
+              background: 'linear-gradient(135deg, rgba(112, 40, 216, 0.14) 0%, rgba(124, 58, 237, 0.14) 100%)',
+              borderBottom: '1px solid #ddd6fe',
               padding: '8px 16px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               cursor: 'pointer',
               fontSize: '11.5px',
-              color: '#ffffff'
+              color: '#09090b'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Sparkles size={14} color="var(--brand-pink)" />
+              <Sparkles size={14} color="#7028D8" />
               <span><strong>¡Bienvenido/a!</strong> Pulsa aquí para completar tu perfil deportivo.</span>
             </div>
-            <span style={{ fontSize: '10.5px', fontWeight: '800', color: 'var(--brand-pink)' }}>Completar</span>
+            <span style={{ fontSize: '10.5px', fontWeight: '800', color: '#7028D8' }}>Completar</span>
+          </div>
+        )}
+
+        {/* Gimnasio 15-day Free Trial Status Banner */}
+        {(!isAdmin || isImpersonatingAthlete) && userEnvironment === 'traditional' && gymTrialState?.isTrial && !gymTrialState?.isExpired && (
+          <div style={{
+            background: '#f3eeff',
+            borderBottom: '1px solid #ddd6fe',
+            padding: '7px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '11.5px',
+            color: '#09090b'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Clock size={13} color="#7028D8" />
+              <span>Prueba gratuita Gimnasio: <strong>{gymTrialState.daysRemaining} día{gymTrialState.daysRemaining === 1 ? '' : 's'} restante{gymTrialState.daysRemaining === 1 ? '' : 's'}</strong></span>
+            </div>
+            <span style={{ fontSize: '10px', fontWeight: '800', color: '#7028D8', textTransform: 'uppercase' }}>
+              Trial 15d
+            </span>
           </div>
         )}
 
@@ -414,17 +506,17 @@ function MainApp() {
               {/* HUB & WORKOUTS TAB */}
               {(activeTab === 'hub' || activeTab === 'workouts') && (
                 <>
-                  {activeZone === 'dashboard' && (
+                  {activeZone === 'dashboard' && !isSingleEnvAthlete && (
                     <ZoneSelectorDashboard />
                   )}
 
-                  {activeZone === 'competitors' && (
+                  {(activeZone === 'competitors' || (isSingleEnvAthlete && userEnvironment === 'competitors')) && (
                     <CompetitorsView 
                       onOpenTimerWithPreset={handleOpenTimerWithPreset} 
                     />
                   )}
 
-                  {activeZone === 'traditional' && (
+                  {(activeZone === 'traditional' || (isSingleEnvAthlete && userEnvironment === 'traditional')) && (
                     <TraditionalGymView />
                   )}
                 </>

@@ -45,8 +45,14 @@ export function detectCoachWebPortal({
   const cleanPath = (pathname || '/').toLowerCase();
   const params = new URLSearchParams(search || '');
 
-  // 2. Override explícito por query param o ruta móvil (/app o ?mode=mobile)
-  if (params.get('mode') === 'mobile' || params.get('portal') === 'mobile' || cleanPath.startsWith('/app')) {
+  // 2. Override explícito por query param, ruta móvil (/app) o entornos aislados (/competidores, /gimnasio)
+  if (
+    params.get('mode') === 'mobile' ||
+    params.get('portal') === 'mobile' ||
+    cleanPath.startsWith('/app') ||
+    cleanPath.startsWith('/competidores') ||
+    cleanPath.startsWith('/gimnasio')
+  ) {
     return false;
   }
 

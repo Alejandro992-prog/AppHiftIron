@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parseWorkoutText, isIronProgramFichaText } from './documentParser';
-import { validateWorkoutPayload } from './validators';
+import { parseWorkoutText, isIronProgramFichaText } from '../documentParser';
+import { validateWorkoutPayload } from '../validators';
 
 const FULL_3_PAGE_PDF_TEXT = `
 HIFT IRON BOX / IRON PROGRAM

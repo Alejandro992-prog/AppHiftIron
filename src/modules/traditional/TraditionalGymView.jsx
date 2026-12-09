@@ -19,7 +19,8 @@ import PerformanceModal from '../../components/shared/PerformanceModal';
 import ProtectedZoneGate from '../../components/shared/ProtectedZoneGate';
 
 export default function TraditionalGymView() {
-  const { currentUser, canAccessZone } = useAuth();
+  const { isAdmin, isImpersonatingAthlete, canAccessZone } = useAuth();
+  const canReturnToHub = isAdmin && !isImpersonatingAthlete;
   const { 
     setActiveZone, 
     selectedMuscleGroup, 
@@ -83,28 +84,30 @@ export default function TraditionalGymView() {
       <div style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        justifyContent: canReturnToHub ? 'space-between' : 'flex-end',
         padding: '0 2px'
       }}>
-        <button
-          onClick={() => setActiveZone('dashboard')}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-full)',
-            padding: '6px 12px',
-            fontSize: '11.5px',
-            fontWeight: '700',
-            color: 'var(--text-secondary)',
-            cursor: 'pointer'
-          }}
-        >
-          <ArrowLeft size={13} />
-          <span>Cambiar de Zona</span>
-        </button>
+        {canReturnToHub && (
+          <button
+            onClick={() => setActiveZone('dashboard')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-full)',
+              padding: '6px 12px',
+              fontSize: '11.5px',
+              fontWeight: '700',
+              color: 'var(--text-secondary)',
+              cursor: 'pointer'
+            }}
+          >
+            <ArrowLeft size={13} />
+            <span>Cambiar de Zona</span>
+          </button>
+        )}
 
         <span style={{
           fontSize: '11px',

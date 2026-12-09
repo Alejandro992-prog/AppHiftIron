@@ -1,5 +1,7 @@
 import {
   AthletePayloadSchema,
+  GymRegistrationSchema,
+  CompetitorOnboardingSchema,
   PrPayloadSchema,
   PerformanceLogPayloadSchema,
   ReadinessLogPayloadSchema,
@@ -342,7 +344,11 @@ export function validateAthletePayload(athlete) {
     experience: athlete.experience || null,
     injuries: athlete.injuries || null,
     subscription_renewal_date: athlete.subscriptionRenewalDate || athlete.subscription_renewal_date || null,
-    group_id: athlete.groupId || athlete.group_id || null
+    group_id: athlete.groupId || athlete.group_id || null,
+    onboarding_completed: athlete.onboardingCompleted ?? athlete.onboarding_completed ?? true,
+    billing_status: athlete.billingStatus || athlete.billing_status || 'active',
+    trial_started_at: athlete.trialStartedAt || athlete.trial_started_at || null,
+    trial_ends_at: athlete.trialEndsAt || athlete.trial_ends_at || null
   };
 
   const parsed = AthletePayloadSchema.safeParse(raw);
@@ -354,6 +360,52 @@ export function validateAthletePayload(athlete) {
     ...parsed.data,
     updated_at: new Date().toISOString()
   };
+}
+
+/**
+ * Validador de autorregistro en Gimnasio (Trial 15 días) con Zod
+ */
+export function validateGymRegistrationPayload(input) {
+  const raw = {
+    email: sanitizeText(input?.email || '', 150).toLowerCase(),
+    password: String(input?.password || ''),
+    name: sanitizeText(input?.name || '', 100),
+    phone: sanitizeText(input?.phone || '', 30),
+    experience: sanitizeText(input?.experience || 'Principiante (< 1 año)', 50),
+    focus: sanitizeText(input?.focus || 'Hipertrofia & Fuerza', 100),
+    acceptTerms: Boolean(input?.acceptTerms),
+    healthReadinessConsent: Boolean(input?.healthReadinessConsent)
+  };
+  const parsed = GymRegistrationSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || 'Datos de registro no válidos.');
+  }
+  return parsed.data;
+}
+
+/**
+ * Validador de onboarding obligatorio de Competidores con Zod
+ */
+export function validateCompetitorOnboardingPayload(input, { requirePassword = false } = {}) {
+  const rawPassword = typeof input?.password === 'string' && input.password.length > 0 ? input.password : undefined;
+  if (requirePassword && !rawPassword) {
+    throw new Error('Debes crear una contraseña de acceso (mínimo 8 caracteres).');
+  }
+  const raw = {
+    name: sanitizeText(input?.name || '', 100),
+    phone: sanitizeText(input?.phone || '', 30),
+    experience: sanitizeText(input?.experience || '', 50),
+    focus: sanitizeText(input?.focus || '', 100),
+    injuries: sanitizeText(input?.injuries || 'Ninguna', 200),
+    password: rawPassword,
+    acceptTerms: Boolean(input?.acceptTerms),
+    healthReadinessConsent: Boolean(input?.healthReadinessConsent)
+  };
+  const parsed = CompetitorOnboardingSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message || 'Completa todos tus datos personales correctamente.');
+  }
+  return parsed.data;
 }
 
 /**

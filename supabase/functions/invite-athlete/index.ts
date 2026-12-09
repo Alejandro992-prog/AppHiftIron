@@ -46,7 +46,7 @@ const jsonResponse = (req: Request, body: unknown, status = 200) =>
   });
 
 const InvitePayloadSchema = z.object({
-  name: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres').max(100),
+  name: z.string().trim().max(100).optional(),
   email: z.string().trim().toLowerCase().email('Correo electrónico no válido').max(150),
   zone: z.enum(['traditional', 'competitors']),
   focus: z.string().trim().max(100).optional(),
@@ -120,16 +120,19 @@ Deno.serve(async (req: Request) => {
 
   const { name, email, zone, focus } = parsed.data;
   const isCompetitor = zone === 'competitors';
-  const accessZones = isCompetitor ? ['competitors', 'traditional'] : ['traditional'];
+  const effectiveName = name && name.length >= 2 ? name : email.split('@')[0];
+  // Aislamiento estricto: Competidores solo acceden a 'competitors' y Gimnasio solo a 'traditional'
+  const accessZones = isCompetitor ? ['competitors'] : ['traditional'];
   const membership = isCompetitor ? 'CrossFit Competitors' : 'Gimnasio Fitness';
 
   // 4. Invitar al usuario mediante el sistema oficial seguro de invitaciones de Supabase Auth
   const reqOrigin = req.headers.get('Origin');
   const validOrigin = getAllowedOrigin(reqOrigin);
-  const redirectTarget = validOrigin !== 'null' ? `${validOrigin.replace(/\/+$/, '')}/` : undefined;
+  const envRoute = isCompetitor ? '/competidores' : '/gimnasio';
+  const redirectTarget = validOrigin !== 'null' ? `${validOrigin.replace(/\/+$/, '')}${envRoute}` : undefined;
 
   const { data: inviteData, error: inviteError } = await adminClient.auth.admin.inviteUserByEmail(email, {
-    data: { name },
+    data: { name: effectiveName },
     redirectTo: redirectTarget,
   });
 
@@ -149,13 +152,17 @@ Deno.serve(async (req: Request) => {
     }
   });
 
-  // 6. Actualizar fila en public.athletes
+  // 6. Actualizar fila en public.athletes (Competidores entran con onboarding obligatorio pendiente)
   await adminClient
     .from('athletes')
     .update({
       access_zones: accessZones,
       membership: membership,
-      focus: focus || (isCompetitor ? 'Halterofilia & WODs' : 'Hipertrofia & Fuerza')
+      focus: focus || (isCompetitor ? 'Halterofilia & WODs' : 'Hipertrofia & Fuerza'),
+      onboarding_completed: !isCompetitor,
+      billing_status: 'active',
+      trial_started_at: null,
+      trial_ends_at: null
     })
     .eq('id', newUserId);
 
@@ -163,7 +170,9 @@ Deno.serve(async (req: Request) => {
     success: true,
     id: newUserId,
     email: email,
-    name: name,
-    zone: zone
+    name: effectiveName,
+    zone: zone,
+    onboardingCompleted: !isCompetitor,
+    accessLink: redirectTarget || null
   }, 201);
 });

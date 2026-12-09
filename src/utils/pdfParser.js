@@ -167,3 +167,91 @@ export async function extractTextFromPdf(file) {
     }
   }
 }
+
+/**
+ * Renderiza páginas de un archivo PDF a imágenes JPEG optimizadas (sin <iframe>/<object>, respeta CSP)
+ * para mostrarlas en Modo Ventana o enviarlas a Gemini Vision IA.
+ * @param {File} file
+ * @returns {Promise<{ pageCount: number, images: string[] }>}
+ */
+export async function renderPdfToImages(file, { maxPages = 2, maxWidth = 1100, quality = 0.76 } = {}) {
+  if (!file) {
+    throw new Error('No se ha seleccionado ningún archivo PDF.');
+  }
+  if (file.size > MAX_PDF_SIZE_BYTES) {
+    throw new Error('El archivo PDF supera el límite máximo permitido de 10 MB.');
+  }
+
+  let doc = null;
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+
+    if (!hasValidPdfMagicHeader(bytes)) {
+      throw new Error('El archivo no tiene una cabecera PDF válida (%PDF-).');
+    }
+
+    const loadingTask = pdfjsLib.getDocument({
+      data: bytes,
+      useWorkerFetch: false,
+      isEvalSupported: false,
+      enableXfa: false,
+      useSystemFonts: true
+    });
+
+    doc = await loadingTask.promise;
+    const total = Math.min(doc.numPages || 0, Math.max(1, Math.min(maxPages, 2)));
+    const safeMaxWidth = Math.min(Math.max(400, maxWidth), 1200);
+    const images = [];
+
+    for (let i = 1; i <= total; i++) {
+      const page = await doc.getPage(i);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(2.0, safeMaxWidth / Math.max(1, baseViewport.width));
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+
+      let dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length > 440000) {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+      }
+      if (dataUrl.length > 445000) {
+        // Reducir resolución si sigue excediendo límite seguro Zod/PostgreSQL
+        const scaledCanvas = document.createElement('canvas');
+        scaledCanvas.width = Math.max(300, Math.round(canvas.width * 0.72));
+        scaledCanvas.height = Math.max(300, Math.round(canvas.height * 0.72));
+        const sCtx = scaledCanvas.getContext('2d');
+        sCtx.fillStyle = '#ffffff';
+        sCtx.fillRect(0, 0, scaledCanvas.width, scaledCanvas.height);
+        sCtx.drawImage(canvas, 0, 0, scaledCanvas.width, scaledCanvas.height);
+        dataUrl = scaledCanvas.toDataURL('image/jpeg', 0.62);
+      }
+      images.push(dataUrl);
+    }
+
+    return {
+      pageCount: doc.numPages || total,
+      images
+    };
+  } catch (err) {
+    safeLogger.error('Error rendering PDF to JPEG:', err);
+    if (err?.message?.includes('cabecera PDF') || err?.message?.includes('10 MB')) {
+      throw err;
+    }
+    throw new Error('No se pudo renderizar el archivo PDF. Comprueba que sea un PDF válido sin contraseña.');
+  } finally {
+    if (doc && typeof doc.destroy === 'function') {
+      try {
+        await doc.destroy();
+      } catch {}
+    }
+  }
+}

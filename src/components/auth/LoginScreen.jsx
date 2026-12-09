@@ -11,7 +11,11 @@ import {
   EyeOff, 
   KeyRound, 
   Send,
-  Sparkles
+  Sparkles,
+  UserPlus,
+  Phone,
+  Dumbbell,
+  Flame
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import BrandLogo from '../common/BrandLogo';
@@ -20,13 +24,24 @@ import confetti from 'canvas-confetti';
 export default function LoginScreen({ initialView = 'login' }) {
   const { 
     loginWithCredentials, 
+    registerGymTrial,
     requestPasswordReset, 
     updateUserPassword, 
     setIsRecoveryMode 
   } = useAuth();
 
-  // 'login' | 'forgot_password' | 'reset_password'
+  // 'login' | 'register_gym' | 'forgot_password' | 'reset_password'
   const [view, setView] = useState(initialView);
+
+  // Estados de Registro Gimnasio (Trial 15 días)
+  const [gymName, setGymName] = useState('');
+  const [gymEmail, setGymEmail] = useState('');
+  const [gymPhone, setGymPhone] = useState('');
+  const [gymPassword, setGymPassword] = useState('');
+  const [gymExperience, setGymExperience] = useState('Principiante (< 1 año)');
+  const [gymAcceptTerms, setGymAcceptTerms] = useState(false);
+  const [gymHealthConsent, setGymHealthConsent] = useState(false);
+  const [gymEmailConfirmPending, setGymEmailConfirmPending] = useState(false);
 
   // Estados de Login
   const [identifier, setIdentifier] = useState('');
@@ -134,6 +149,39 @@ export default function LoginScreen({ initialView = 'login' }) {
     }
   };
 
+  // 4. Registro público en Gimnasio (Trial automático de 15 días)
+  const handleGymRegisterSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setIsLoading(true);
+    try {
+      const res = await registerGymTrial({
+        name: gymName,
+        email: gymEmail,
+        phone: gymPhone,
+        password: gymPassword,
+        experience: gymExperience,
+        focus: 'Hipertrofia & Fuerza',
+        acceptTerms: gymAcceptTerms,
+        healthReadinessConsent: gymHealthConsent
+      });
+      if (res.success) {
+        try {
+          confetti({ particleCount: 80, spread: 65, origin: { y: 0.6 } });
+        } catch {}
+        if (res.requiresEmailConfirmation) {
+          setGymEmailConfirmPending(true);
+        }
+      } else {
+        setErrorMsg(res.error || 'No se pudo crear tu cuenta de Gimnasio.');
+      }
+    } catch {
+      setErrorMsg('Error al conectar con el servicio de registro.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <div className="app-viewport-wrapper">
       <div className="mobile-app-container" style={{
@@ -164,16 +212,77 @@ export default function LoginScreen({ initialView = 'login' }) {
             <div style={{ marginTop: '4px' }}>
               <h1 style={{ fontSize: '18px', fontWeight: '900', color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
                 {view === 'login' && 'Acceso a la App'}
+                {view === 'register_gym' && 'Alta Gimnasio · 15 Días Gratis'}
                 {view === 'forgot_password' && 'Recuperar Contraseña'}
                 {view === 'reset_password' && 'Crea tu Nueva Contraseña'}
               </h1>
               <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '4px', lineHeight: 1.45 }}>
-                {view === 'login' && 'Introduce tus credenciales para acceder a tus entrenamientos.'}
+                {view === 'login' && 'Introduce tus credenciales para entrar a tu entorno (Competidores o Gimnasio).'}
+                {view === 'register_gym' && 'Regístrate en Gimnasio con 15 días de prueba gratuita antes de activar tu cuota.'}
                 {view === 'forgot_password' && 'Te enviaremos un enlace oficial a tu correo para restablecer tu clave.'}
                 {view === 'reset_password' && 'Establece una contraseña segura para tu cuenta de atleta o coach.'}
               </p>
             </div>
           </div>
+
+          {(view === 'login' || view === 'register_gym') && (
+            <div style={{
+              width: '100%',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '4px',
+              background: '#f1f5f9',
+              padding: '4px',
+              borderRadius: '14px',
+              border: '1px solid var(--border-subtle)'
+            }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setGymEmailConfirmPending(false);
+                  setView('login');
+                }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: '800',
+                  background: view === 'login' ? '#ffffff' : 'transparent',
+                  color: view === 'login' ? '#7028D8' : 'var(--text-secondary)',
+                  boxShadow: view === 'login' ? '0 2px 8px rgba(15,23,42,0.06)' : 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                Iniciar Sesión
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setGymEmailConfirmPending(false);
+                  setView('register_gym');
+                }}
+                style={{
+                  padding: '9px 8px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: '800',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '5px',
+                  background: view === 'register_gym' ? '#7028D8' : 'transparent',
+                  color: view === 'register_gym' ? '#ffffff' : 'var(--text-secondary)',
+                  boxShadow: view === 'register_gym' ? '0 4px 12px rgba(112,40,216,0.24)' : 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <Dumbbell size={13} />
+                <span>Gimnasio · 15d Gratis</span>
+              </button>
+            </div>
+          )}
 
           {/* =====================================================================
               VISTA 1: FORMULARIO DE LOGIN ESTÁNDAR
@@ -338,7 +447,258 @@ export default function LoginScreen({ initialView = 'login' }) {
                 <span>{isLoading ? 'Verificando credenciales...' : 'Iniciar Sesión'}</span>
                 <ArrowRight size={16} />
               </button>
+
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: '#f5f3ff',
+                border: '1px solid #ddd6fe',
+                fontSize: '11px',
+                color: '#4c1d95',
+                lineHeight: 1.35
+              }}>
+                <Flame size={15} color="#7028D8" style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Competidores:</strong> El acceso inicial se activa mediante el enlace enviado a tu correo por el administrador.
+                </span>
+              </div>
             </form>
+          )}
+
+          {/* =====================================================================
+              VISTA 1B: REGISTRO PÚBLICO GIMNASIO (15 DÍAS DE PRUEBA)
+             ===================================================================== */}
+          {view === 'register_gym' && (
+            <div
+              className="animate-fade-in"
+              style={{
+                width: '100%',
+                background: '#ffffff',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '20px',
+                padding: '22px 18px',
+                boxShadow: 'var(--shadow-md)'
+              }}
+            >
+              {gymEmailConfirmPending ? (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '12px' }}>
+                  <div style={{
+                    width: '48px',
+                    height: '48px',
+                    borderRadius: '50%',
+                    background: '#f3eeff',
+                    color: '#7028D8',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <CheckCircle2 size={24} />
+                  </div>
+                  <h3 style={{ fontSize: '15.5px', fontWeight: '900', color: '#09090b', margin: 0 }}>
+                    ¡Cuenta de Gimnasio creada!
+                  </h3>
+                  <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.45 }}>
+                    Confirma el correo que enviamos a <strong>{gymEmail}</strong> para activar tus <strong>15 días de prueba gratuita</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGymEmailConfirmPending(false);
+                      setView('login');
+                    }}
+                    className="btn-primary"
+                    style={{ width: '100%', padding: '11px', fontSize: '13px' }}
+                  >
+                    Ir a Iniciar Sesión
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleGymRegisterSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {errorMsg && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      color: '#dc2626',
+                      fontSize: '12px',
+                      fontWeight: '600'
+                    }}>
+                      <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                      NOMBRE Y APELLIDOS *
+                    </label>
+                    <input
+                      type="text"
+                      value={gymName}
+                      onChange={(e) => setGymName(e.target.value)}
+                      placeholder="Ej: Marcos Ruiz"
+                      required
+                      minLength={2}
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1.5px solid var(--border-subtle)',
+                        fontSize: '13.5px'
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                      CORREO ELECTRÓNICO *
+                    </label>
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1.5px solid var(--border-subtle)'
+                    }}>
+                      <Mail size={15} color="#7028D8" />
+                      <input
+                        type="email"
+                        value={gymEmail}
+                        onChange={(e) => setGymEmail(e.target.value)}
+                        placeholder="tu@correo.com"
+                        required
+                        style={{ border: 'none', outline: 'none', width: '100%', fontSize: '13.5px' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                        TELÉFONO *
+                      </label>
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '9px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1.5px solid var(--border-subtle)'
+                      }}>
+                        <Phone size={14} color="#7028D8" />
+                        <input
+                          type="tel"
+                          value={gymPhone}
+                          onChange={(e) => setGymPhone(e.target.value)}
+                          placeholder="600 000 000"
+                          required
+                          minLength={6}
+                          style={{ border: 'none', outline: 'none', width: '100%', fontSize: '13px' }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                        NIVEL GIMNASIO
+                      </label>
+                      <select
+                        value={gymExperience}
+                        onChange={(e) => setGymExperience(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '9px 8px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1.5px solid var(--border-subtle)',
+                          fontSize: '12.5px'
+                        }}
+                      >
+                        <option value="Principiante (< 1 año)">Principiante</option>
+                        <option value="Intermedio (1-3 años)">Intermedio</option>
+                        <option value="Avanzado (> 3 años)">Avanzado</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '5px' }}>
+                      CONTRASEÑA (MÍN. 8 CARACTERES) *
+                    </label>
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1.5px solid var(--border-subtle)'
+                    }}>
+                      <Lock size={15} color="#7028D8" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={gymPassword}
+                        onChange={(e) => setGymPassword(e.target.value)}
+                        placeholder="Mínimo 8 caracteres"
+                        required
+                        minLength={8}
+                        maxLength={128}
+                        style={{ border: 'none', outline: 'none', width: '100%', fontSize: '13.5px' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(v => !v)}
+                        style={{ color: 'var(--text-muted)', display: 'flex' }}
+                      >
+                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '11px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={gymAcceptTerms}
+                      onChange={(e) => setGymAcceptTerms(e.target.checked)}
+                      style={{ marginTop: '2px', accentColor: '#7028D8' }}
+                    />
+                    <span>Acepto la política de privacidad y el inicio de la prueba gratuita de 15 días en Gimnasio. *</span>
+                  </label>
+
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '10.5px', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={gymHealthConsent}
+                      onChange={(e) => setGymHealthConsent(e.target.checked)}
+                      style={{ marginTop: '2px', accentColor: '#7028D8' }}
+                    />
+                    <span>Consiento guardar mis registros opcionales de bienestar/molestias (Art. 9 RGPD).</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="btn-primary"
+                    style={{
+                      width: '100%',
+                      padding: '13px',
+                      fontSize: '13.5px',
+                      borderRadius: 'var(--radius-sm)',
+                      opacity: isLoading ? 0.7 : 1
+                    }}
+                  >
+                    <UserPlus size={16} />
+                    <span>{isLoading ? 'Creando prueba de 15 días...' : 'Empezar Prueba Gratis 15 Días'}</span>
+                  </button>
+                </form>
+              )}
+            </div>
           )}
 
           {/* =====================================================================
