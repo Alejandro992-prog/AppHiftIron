@@ -137,7 +137,7 @@ Deno.serve(async (req: Request) => {
   });
 
   if (inviteError || !inviteData.user) {
-    console.error('[invite-athlete error]:', inviteError);
+    console.error('[invite-athlete error]:', inviteError?.status || 400, inviteError?.code || 'INVITE_FAILED');
     return jsonResponse(req, { error: 'No se pudo crear la invitación para este correo.' }, 400);
   }
 
