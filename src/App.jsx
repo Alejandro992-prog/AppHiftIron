@@ -18,6 +18,7 @@ import InstagramStoryModal from './components/social/InstagramStoryModal';
 import ReadinessCheckinModal from './components/readiness/ReadinessCheckinModal';
 import PrivacyAndDataModal from './components/privacy/PrivacyAndDataModal';
 import BrandLogo from './components/common/BrandLogo';
+import InstallAppCard from './components/common/InstallAppCard';
 import CompetitorOnboardingGate from './components/auth/CompetitorOnboardingGate';
 import GymPaymentPlaceholderGate from './components/auth/GymPaymentPlaceholderGate';
 import { detectCoachWebPortal } from './utils/portalMode';
@@ -120,8 +121,14 @@ function MainApp() {
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('invite')) {
-        window.history.replaceState({}, '', window.location.pathname);
+      if (params.has('invite') || params.has('_dl')) {
+        params.delete('invite');
+        params.delete('_dl');
+        const cleanSearch = params.toString();
+        const nextUrl = cleanSearch
+          ? `${window.location.pathname}?${cleanSearch}${window.location.hash}`
+          : `${window.location.pathname}${window.location.hash}`;
+        window.history.replaceState(window.history.state, '', nextUrl);
       }
     } catch {}
   }, []);
@@ -476,6 +483,9 @@ function MainApp() {
 
         {/* Main Content Area */}
         <main className="app-content" style={{ padding: '14px 16px calc(var(--bottom-nav-height) + 16px) 16px', gap: '14px' }}>
+          {(!isAdmin || isImpersonatingAthlete) && !isCoachWebMode && !activeWorkoutDetail && (
+            <InstallAppCard context="banner" />
+          )}
           {activeWorkoutDetail ? (
             /* Routine Detail with Step-by-Step Exercises and Timers */
             <RoutineDetail 

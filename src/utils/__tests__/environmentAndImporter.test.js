@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   validateGymRegistrationPayload,
@@ -6,6 +8,7 @@ import {
 } from '../validators';
 import { computeGymTrialState } from '../../context/AuthContext';
 import { detectCoachWebPortal } from '../portalMode';
+import { DEFAULT_APK_DOWNLOAD_URL, resolveSafeApkDownloadUrl } from '../../components/common/InstallAppCard';
 
 describe('Aislamiento de entornos, onboarding Competidores, trial 15 días y Modo Ventana', () => {
   it('valida el registro de Gimnasio con contraseña >= 8 y consentimiento obligatorio', () => {
@@ -178,5 +181,39 @@ describe('Aislamiento de entornos, onboarding Competidores, trial 15 días y Mod
         isNative: false
       })
     ).toBe(false);
+  });
+
+  it('valida URLs seguras de descarga APK y bloquea orígenes o repositorios de terceros', () => {
+    expect(resolveSafeApkDownloadUrl(undefined)).toBe(DEFAULT_APK_DOWNLOAD_URL);
+    expect(
+      resolveSafeApkDownloadUrl('https://github.com/Alejandro992-prog/AppHiftIron/releases/download/v1.0/app.apk')
+    ).toBe('https://github.com/Alejandro992-prog/AppHiftIron/releases/download/v1.0/app.apk');
+    expect(
+      resolveSafeApkDownloadUrl('https://play.google.com/store/apps/details?id=com.hiftiron.app')
+    ).toBe('https://play.google.com/store/apps/details?id=com.hiftiron.app');
+
+    // Bloqueos obligatorios
+    expect(resolveSafeApkDownloadUrl('javascript:alert(1)')).toBe(DEFAULT_APK_DOWNLOAD_URL);
+    expect(resolveSafeApkDownloadUrl('http://github.com/Alejandro992-prog/AppHiftIron/releases/app.apk')).toBe(
+      DEFAULT_APK_DOWNLOAD_URL
+    );
+    expect(resolveSafeApkDownloadUrl('https://github.com/otro-usuario/malware/releases/download/v1/app.apk')).toBe(
+      DEFAULT_APK_DOWNLOAD_URL
+    );
+    expect(resolveSafeApkDownloadUrl('https://objects.githubusercontent.com/some/random/file.apk')).toBe(
+      DEFAULT_APK_DOWNLOAD_URL
+    );
+    expect(resolveSafeApkDownloadUrl('https://play.google.com/store/apps/details?id=com.otro.app')).toBe(
+      DEFAULT_APK_DOWNLOAD_URL
+    );
+  });
+
+  it('mantiene public/.well-known/assetlinks.json válido para com.hiftiron.app', () => {
+    const assetLinksPath = path.resolve(process.cwd(), 'public/.well-known/assetlinks.json');
+    const parsed = JSON.parse(fs.readFileSync(assetLinksPath, 'utf8'));
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed[0].target.namespace).toBe('android_app');
+    expect(parsed[0].target.package_name).toBe('com.hiftiron.app');
+    expect(parsed[0].relation).toContain('delegate_permission/common.handle_all_urls');
   });
 });

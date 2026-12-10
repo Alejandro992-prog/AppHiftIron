@@ -5,9 +5,14 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -33,21 +38,84 @@ jobs:
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" || true
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build web application
-        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_COACH_WEB_DOMAIN: ${{ secrets.VITE_COACH_WEB_DOMAIN }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::warning::Faltan VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY en GitHub Secrets. No se publicara apk-latest hasta configurarlos."
+            echo "### Aviso de configuracion" >> "$GITHUB_STEP_SUMMARY"
+            echo "Faltan \`VITE_SUPABASE_URL\` o \`VITE_SUPABASE_ANON_KEY\` en GitHub Secrets. La APK se sube solo como artifact de Actions." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          npm run build
 
       - name: Copy web assets to Android
         run: npm run cap:copy
 
-      - name: Build Debug APK
+      - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          cd android
-          ./gradlew assembleDebug --stacktrace
+          set -e
+          APK_SOURCE=""
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            umask 077
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            (cd android && ./gradlew assembleRelease --stacktrace)
+            APK_SOURCE="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            echo "::warning::No se encontro ANDROID_KEYSTORE_BASE64 en Secrets. Compilando APK debug."
+            (cd android && ./gradlew assembleDebug --stacktrace)
+            APK_SOURCE="android/app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          cp "$APK_SOURCE" hift-iron-box.apk
+          sha256sum hift-iron-box.apk > hift-iron-box.apk.sha256
+          {
+            echo "### Huella del certificado APK (para assetlinks.json)"
+            echo '```'
+            keytool -printcert -jarfile hift-iron-box.apk | grep -E "SHA256:|Owner:|Issuer:" || true
+            echo '```'
+            echo "### SHA-256 del archivo APK"
+            echo '```'
+            cat hift-iron-box.apk.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hift-iron-box-app-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: hift-iron-box-app
+          path: |
+            hift-iron-box.apk
+            hift-iron-box.apk.sha256
+
+      - name: Publish latest APK release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "Omitiendo publicacion de apk-latest: faltan VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY en GitHub Secrets."
+            exit 0
+          fi
+          if gh release view apk-latest >/dev/null 2>&1; then
+            gh release upload apk-latest hift-iron-box.apk hift-iron-box.apk.sha256 --clobber
+          else
+            gh release create apk-latest hift-iron-box.apk hift-iron-box.apk.sha256 \
+              --title "HIFT Iron Box Android (Ultima version)" \
+              --notes "Descarga directa oficial para atletas. Verificacion SHA-256 adjunta en hift-iron-box.apk.sha256."
+          fi

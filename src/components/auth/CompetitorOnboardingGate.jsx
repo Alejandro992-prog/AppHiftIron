@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { UserCheck, Phone, Target, Lock, ShieldCheck, AlertCircle, LogOut, Eye, EyeOff, Check } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import BrandLogo from '../common/BrandLogo';
+import InstallAppCard from '../common/InstallAppCard';
 
 export default function CompetitorOnboardingGate() {
   const { currentUser, isInviteFlow, completeCompetitorOnboarding, logout } = useAuth();
@@ -445,6 +446,8 @@ export default function CompetitorOnboardingGate() {
             <span>Acceso cifrado exclusivo para entorno Competidores</span>
           </div>
         </div>
+
+        <InstallAppCard context="onboarding" />
       </div>
     </div>
   );

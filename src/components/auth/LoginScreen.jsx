@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import BrandLogo from '../common/BrandLogo';
+import InstallAppCard from '../common/InstallAppCard';
 import confetti from 'canvas-confetti';
 
 export default function LoginScreen({ initialView = 'login' }) {
@@ -1129,6 +1130,8 @@ export default function LoginScreen({ initialView = 'login' }) {
             <ShieldCheck size={14} color="var(--brand-lilac-light)" />
             <span>Autenticación oficial con cifrado Bcrypt y tokens JWT</span>
           </div>
+
+          <InstallAppCard context="login" />
         </div>
       </div>
     </div>
