@@ -915,12 +915,34 @@ export async function completeCompetitorOnboardingInSupabase(athleteId, input, {
   }
 
   try {
+    // Verificar sesión titular activa y refrescar JWT si está próximo a caducar (Anti-IDOR + enlace caducado)
+    let { data: sessionData } = await supabase.auth.getSession();
+    let activeSession = sessionData?.session || null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!activeSession?.access_token || (activeSession.expires_at && activeSession.expires_at - nowSec < 30)) {
+      const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: null }));
+      if (refreshed?.session?.access_token) {
+        activeSession = refreshed.session;
+      }
+    }
+
+    if (!activeSession?.access_token || activeSession?.user?.id !== athleteId) {
+      return {
+        success: false,
+        error: 'Tu sesión del enlace de invitación ha caducado o no coincide con el titular. Abre de nuevo el enlace de tu correo o solicita uno nuevo a tu coach.'
+      };
+    }
+
     if (valid.password) {
       const { error: pwErr } = await supabase.auth.updateUser({
         password: valid.password,
         data: { name: valid.name }
       });
       if (pwErr) {
+        safeLogger.warn('[onboarding password error]:', {
+          status: pwErr?.status || 0,
+          code: pwErr?.code || pwErr?.name || 'UNKNOWN'
+        });
         return { success: false, error: formatSafeErrorMessage(pwErr, 'No se pudo guardar la contraseña.') };
       }
     }

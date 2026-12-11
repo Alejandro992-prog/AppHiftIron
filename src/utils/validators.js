@@ -85,21 +85,49 @@ export function generateSecureId(prefix = '') {
 export function formatSafeErrorMessage(err, fallback = 'Ha ocurrido un error inesperado. Por favor, inténtalo de nuevo.') {
   if (!err) return fallback;
   const msg = typeof err === 'string' ? err : (err.message || '');
+  const code = typeof err === 'object' ? String(err.code || err.name || '') : '';
+  const reasons = typeof err === 'object' && Array.isArray(err.reasons) ? err.reasons : [];
 
-  if (msg.includes('Invalid login credentials')) {
+  if (msg.includes('Invalid login credentials') || code === 'invalid_credentials') {
     return 'Correo electrónico o contraseña incorrectos.';
   }
-  if (msg.includes('Email not confirmed')) {
+  if (msg.includes('Email not confirmed') || code === 'email_not_confirmed') {
     return 'Debes confirmar tu correo electrónico antes de iniciar sesión.';
   }
-  if (msg.includes('Too many requests') || msg.includes('rate limit')) {
+  if (msg.includes('Too many requests') || msg.includes('rate limit') || code === 'over_request_rate_limit') {
     return 'Demasiados intentos erróneos. Por favor, espera unos minutos por seguridad.';
   }
-  if (msg.includes('User already registered')) {
+  if (msg.includes('User already registered') || code === 'user_already_exists' || code === 'email_exists') {
     return 'Ya existe una cuenta registrada con este correo electrónico.';
   }
+  if (
+    code === 'weak_password' ||
+    msg.includes('weak_password') ||
+    msg.includes('known to be weak') ||
+    msg.includes('should contain at least') ||
+    msg.includes('easy to guess')
+  ) {
+    if (reasons.includes('pwned') || msg.includes('known to be weak')) {
+      return 'Esta contraseña aparece en filtraciones públicas y no es segura. Elige otra combinación distinta.';
+    }
+    return 'La contraseña es demasiado débil: usa al menos 8 caracteres combinando mayúsculas, minúsculas y números.';
+  }
   if (msg.includes('Password should be at least')) {
-    return 'La contraseña debe tener al menos 6 caracteres.';
+    return 'La contraseña debe tener al menos 8 caracteres.';
+  }
+  if (code === 'same_password' || msg.includes('same_password') || msg.includes('different from the old password')) {
+    return 'La nueva contraseña debe ser diferente a la anterior.';
+  }
+  if (
+    code === 'session_not_found' ||
+    code === 'AuthSessionMissingError' ||
+    code === 'bad_jwt' ||
+    msg.includes('Auth session missing')
+  ) {
+    return 'Tu sesión del enlace de invitación ha caducado. Abre de nuevo el enlace de tu correo o solicita uno nuevo a tu coach.';
+  }
+  if (code === 'reauthentication_needed' || /reauthentication/i.test(msg)) {
+    return 'Por seguridad, vuelve a abrir el enlace de invitación de tu correo para establecer tu contraseña.';
   }
   if (msg.includes('row-level security') || msg.includes('permission denied')) {
     return 'No dispones de permisos suficientes para realizar esta operación.';
