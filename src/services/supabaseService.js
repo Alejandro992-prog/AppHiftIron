@@ -683,10 +683,51 @@ export async function updateAthleteGroupInSupabase(athleteId, groupId) {
   }
 }
 
+const INVITE_ERROR_MESSAGES = {
+  AUTH_REQUIRED: 'Tu sesión de administrador no está activa. Cierra sesión y vuelve a entrar.',
+  INVALID_SESSION: 'Tu sesión ha caducado o no es válida. Vuelve a iniciar sesión e inténtalo de nuevo.',
+  FORBIDDEN_ADMIN_ONLY: 'Tu cuenta no tiene permisos de administrador en Supabase (role: admin).',
+  VALIDATION_ERROR: 'Revisa que el correo electrónico introducido sea válido.',
+  EMAIL_EXISTS: 'Ese correo ya está registrado en Supabase. Si era una prueba anterior, bórralo antes en Authentication → Users.',
+  EMAIL_RATE_LIMIT: 'Supabase ha alcanzado el límite horario de envío de correos de prueba. Espera unos minutos o configura SMTP.',
+  DB_TRIGGER_ERROR: 'Error interno en Supabase al crear la ficha del atleta (revisa la migración SQL).',
+  INVITE_FAILED: 'Supabase no pudo enviar la invitación a este correo electrónico.'
+};
+
+function mapInviteErrorResponse(status, code, isFetchError) {
+  if (code && INVITE_ERROR_MESSAGES[code]) {
+    return INVITE_ERROR_MESSAGES[code];
+  }
+  if (isFetchError) {
+    return 'No se pudo conectar con la función de invitaciones en Supabase (revisa CORS/APP_ORIGIN o tu conexión).';
+  }
+  if (status === 401) return INVITE_ERROR_MESSAGES.INVALID_SESSION;
+  if (status === 403) return INVITE_ERROR_MESSAGES.FORBIDDEN_ADMIN_ONLY;
+  if (status === 409) return INVITE_ERROR_MESSAGES.EMAIL_EXISTS;
+  if (status === 429) return INVITE_ERROR_MESSAGES.EMAIL_RATE_LIMIT;
+  if (status >= 500) return INVITE_ERROR_MESSAGES.DB_TRIGGER_ERROR;
+  return 'No se pudo crear la invitación. Verifica el correo e inténtalo de nuevo.';
+}
+
 // Dar de alta o invitar un atleta de forma segura desde el panel del Coach
 export async function registerAthleteInSupabaseAuth({ email, name = '', role = 'athlete', membership, accessZones, focus, subscriptionRenewalDate = null, groupId = null }) {
   if (!isSupabaseConfigured || !supabase) {
     return { success: false, error: 'Supabase no está configurado.' };
+  }
+
+  // Asegurar sesión y JWT vigente antes de invocar la Edge Function
+  let { data: sessionData } = await supabase.auth.getSession();
+  let currentSession = sessionData?.session || null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!currentSession?.access_token || (currentSession.expires_at && currentSession.expires_at - nowSec < 30)) {
+    const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: null }));
+    if (refreshed?.session?.access_token) {
+      currentSession = refreshed.session;
+    }
+  }
+
+  if (!currentSession?.access_token) {
+    return { success: false, error: INVITE_ERROR_MESSAGES.AUTH_REQUIRED };
   }
 
   const cleanEmail = email.trim().toLowerCase();
@@ -703,6 +744,9 @@ export async function registerAthleteInSupabaseAuth({ email, name = '', role = '
   // Invocar la Edge Function oficial 'invite-athlete' en el servidor
   try {
     const { data: edgeData, error: edgeError } = await supabase.functions.invoke('invite-athlete', {
+      headers: {
+        Authorization: `Bearer ${currentSession.access_token}`
+      },
       body: {
         ...(cleanName.length >= 2 ? { name: cleanName } : {}),
         email: cleanEmail,
@@ -712,15 +756,26 @@ export async function registerAthleteInSupabaseAuth({ email, name = '', role = '
     });
 
     if (edgeError) {
-      safeLogger.warn('Edge function invite-athlete devolvió un error:', edgeError);
+      const status = Number(edgeError?.context?.status || 0);
+      const isFetchError = !status && (edgeError?.name === 'FunctionsFetchError' || !edgeError?.context);
+      let errBody = null;
+      if (typeof edgeError?.context?.json === 'function') {
+        errBody = await edgeError.context.json().catch(() => null);
+      }
+      const errCode = typeof errBody?.code === 'string' ? errBody.code : '';
+      safeLogger.warn('Edge function invite-athlete error:', { status: status || 'network', code: errCode || 'UNKNOWN' });
       return {
         success: false,
-        error: formatSafeErrorMessage(edgeError, 'No se pudo crear la invitación. Verifica los permisos de administrador.')
+        error: mapInviteErrorResponse(status, errCode, isFetchError)
       };
     }
 
-    if (edgeData?.error) {
-      return { success: false, error: edgeData.error };
+    if (edgeData?.error || edgeData?.code) {
+      const dataCode = typeof edgeData?.code === 'string' ? edgeData.code : '';
+      return {
+        success: false,
+        error: mapInviteErrorResponse(400, dataCode, false)
+      };
     }
 
     if (edgeData?.id) {

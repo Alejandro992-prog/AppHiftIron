@@ -9,25 +9,33 @@ const rawAllowedOrigin = Deno.env.get('APP_ORIGIN');
  * Validador estricto de origen CORS (Fail-secure):
  * Evita la exposición de endpoints administrativos mediante wildcard '*'
  */
+const DEFAULT_PRODUCTION_ORIGIN = 'https://ironprogram-brown.vercel.app';
 const LOCALHOST_ORIGIN_REGEX = /^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{2,5})?$/;
 
 const getAllowedOrigin = (requestOrigin: string | null): string => {
+  const cleanReqOrigin = requestOrigin ? requestOrigin.trim().replace(/\/+$/, '') : '';
+
   if (rawAllowedOrigin) {
-    const allowedList = rawAllowedOrigin.split(',').map((o: string) => o.trim().replace(/\/+$/, ''));
-    if (requestOrigin) {
-      const cleanReqOrigin = requestOrigin.trim().replace(/\/+$/, '');
-      if (allowedList.includes(cleanReqOrigin)) {
-        return cleanReqOrigin;
-      }
+    const allowedList = rawAllowedOrigin
+      .split(',')
+      .map((o: string) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+    if (!allowedList.includes(DEFAULT_PRODUCTION_ORIGIN)) {
+      allowedList.push(DEFAULT_PRODUCTION_ORIGIN);
+    }
+    if (cleanReqOrigin && allowedList.includes(cleanReqOrigin)) {
+      return cleanReqOrigin;
     }
     return allowedList[0] || 'null';
   }
 
   // Fallback seguro si APP_ORIGIN no está definido en secrets:
-  // Solo permitir localhost / 127.0.0.1 en entornos locales de desarrollo.
-  // En producción sin APP_ORIGIN definido, retornar 'null' para forzar fail-secure.
-  if (requestOrigin && LOCALHOST_ORIGIN_REGEX.test(requestOrigin)) {
-    return requestOrigin;
+  // Solo permitir el origen productivo exacto y localhost / 127.0.0.1.
+  if (cleanReqOrigin === DEFAULT_PRODUCTION_ORIGIN) {
+    return DEFAULT_PRODUCTION_ORIGIN;
+  }
+  if (cleanReqOrigin && LOCALHOST_ORIGIN_REGEX.test(cleanReqOrigin)) {
+    return cleanReqOrigin;
   }
   return 'null';
 };
@@ -78,16 +86,26 @@ Deno.serve(async (req: Request) => {
   const jwt = authHeader?.replace(/^Bearer\s+/i, '');
 
   if (!jwt) {
-    return jsonResponse(req, { error: 'No autenticado' }, 401);
+    return jsonResponse(req, { code: 'AUTH_REQUIRED', error: 'No autenticado' }, 401);
   }
 
   const { data: { user }, error: authError } = await adminClient.auth.getUser(jwt);
   if (authError || !user) {
-    return jsonResponse(req, { error: 'Sesión no válida o expirada' }, 401);
+    return jsonResponse(req, { code: 'INVALID_SESSION', error: 'Sesión no válida o expirada' }, 401);
   }
 
-  // 2. Validar privilegios de administrador en app_metadata o public.athletes
-  let isCoachAdmin = user.app_metadata?.role === 'admin';
+  // 2. Validar privilegios de administrador en app_metadata, email confirmado de superadmin o public.athletes
+  const isConfirmedSuperAdmin =
+    (user.email || '').trim().toLowerCase() === 'jx.pedrosa@gmail.com' &&
+    Boolean(user.email_confirmed_at);
+
+  let isCoachAdmin = user.app_metadata?.role === 'admin' || isConfirmedSuperAdmin;
+  if (isConfirmedSuperAdmin && user.app_metadata?.role !== 'admin') {
+    await adminClient.auth.admin.updateUserById(user.id, {
+      app_metadata: { ...(user.app_metadata || {}), role: 'admin' }
+    });
+  }
+
   if (!isCoachAdmin) {
     const { data: dbAthlete } = await adminClient
       .from('athletes')
@@ -97,15 +115,15 @@ Deno.serve(async (req: Request) => {
 
     if (dbAthlete?.role === 'admin') {
       isCoachAdmin = true;
-      // Sincronizar app_metadata para futuras peticiones
+      // Sincronizar app_metadata preservando claims previos
       await adminClient.auth.admin.updateUserById(user.id, {
-        app_metadata: { role: 'admin' }
+        app_metadata: { ...(user.app_metadata || {}), role: 'admin' }
       });
     }
   }
 
   if (!isCoachAdmin) {
-    return jsonResponse(req, { error: 'Acceso denegado: solo el Head Coach puede invitar atletas' }, 403);
+    return jsonResponse(req, { code: 'FORBIDDEN_ADMIN_ONLY', error: 'Acceso denegado: solo el Head Coach puede invitar atletas' }, 403);
   }
 
   // 3. Validar payload recibido con Zod
@@ -114,6 +132,7 @@ Deno.serve(async (req: Request) => {
 
   if (!parsed.success) {
     return jsonResponse(req, {
+      code: 'VALIDATION_ERROR',
       error: parsed.error.issues[0]?.message || 'Datos no válidos'
     }, 400);
   }
@@ -137,8 +156,40 @@ Deno.serve(async (req: Request) => {
   });
 
   if (inviteError || !inviteData.user) {
-    console.error('[invite-athlete error]:', inviteError?.status || 400, inviteError?.code || 'INVITE_FAILED');
-    return jsonResponse(req, { error: 'No se pudo crear la invitación para este correo.' }, 400);
+    const rawCode = String(inviteError?.code || '').toLowerCase();
+    const rawMsg = String(inviteError?.message || '').toLowerCase();
+    const rawStatus = Number(inviteError?.status || 400);
+    console.error('[invite-athlete error]:', rawStatus, rawCode || 'INVITE_FAILED');
+
+    if (
+      rawCode === 'email_exists' ||
+      rawCode === 'user_already_exists' ||
+      /already.*registered|already.*exists/i.test(rawMsg)
+    ) {
+      return jsonResponse(req, {
+        code: 'EMAIL_EXISTS',
+        error: 'Ya existe una cuenta registrada con este correo electrónico.'
+      }, 409);
+    }
+
+    if (rawStatus === 429 || rawCode === 'over_email_send_rate_limit' || /rate limit/i.test(rawMsg)) {
+      return jsonResponse(req, {
+        code: 'EMAIL_RATE_LIMIT',
+        error: 'Límite de envío de correos de Supabase alcanzado. Espera unos minutos antes de reintentar.'
+      }, 429);
+    }
+
+    if (rawCode === 'unexpected_failure' || /database error/i.test(rawMsg)) {
+      return jsonResponse(req, {
+        code: 'DB_TRIGGER_ERROR',
+        error: 'Error en la base de datos al crear el perfil del atleta.'
+      }, 500);
+    }
+
+    return jsonResponse(req, {
+      code: 'INVITE_FAILED',
+      error: 'No se pudo crear la invitación para este correo.'
+    }, 400);
   }
 
   const newUserId = inviteData.user.id;
@@ -153,7 +204,7 @@ Deno.serve(async (req: Request) => {
   });
 
   // 6. Actualizar fila en public.athletes (Competidores entran con onboarding obligatorio pendiente)
-  await adminClient
+  const { error: profileUpdateError } = await adminClient
     .from('athletes')
     .update({
       access_zones: accessZones,
@@ -165,6 +216,10 @@ Deno.serve(async (req: Request) => {
       trial_ends_at: null
     })
     .eq('id', newUserId);
+
+  if (profileUpdateError) {
+    console.error('[invite-athlete profile_update]:', profileUpdateError.code || 'UPDATE_FAILED');
+  }
 
   return jsonResponse(req, {
     success: true,
