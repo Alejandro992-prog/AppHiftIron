@@ -125,8 +125,11 @@ describe('Parser Ficha PDF Iron Program', () => {
     expect(workout.sections[5].groupTimer.type).toBe('none');
     expect(workout.sections[5].callout?.title).toBe('Cómo leer esta ficha');
 
-    // Validación Zod completa
-    const validated = validateWorkoutPayload(workout);
+    // Validación Zod completa (con visibilidad explícita asignada por el Coach)
+    const validated = validateWorkoutPayload({
+      ...workout,
+      visibility: workout.zone === 'competitors' ? 'competidor' : 'gimnasio'
+    });
     expect(validated.sections).toHaveLength(6);
     expect(validated.view_mode).toBe('structured');
   });

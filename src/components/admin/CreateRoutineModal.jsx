@@ -1,9 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, Trash2, Dumbbell, Flame, Check, Timer, FileText, ListOrdered, Clock, Sparkles, Pencil } from 'lucide-react';
+import { X, Plus, Trash2, Dumbbell, Flame, Check, Timer, FileText, ListOrdered, Clock, Sparkles, Pencil, Users } from 'lucide-react';
 import { useWorkouts } from '../../context/WorkoutContext';
 import { DAYS_OF_WEEK, MUSCLE_GROUPS } from '../../data/initialWorkouts';
 import { generateSecureId } from '../../utils/validators';
+import {
+  WORKOUT_VISIBILITY_OPTIONS,
+  resolveWorkoutVisibility,
+  isValidWorkoutVisibility,
+  deriveZoneFromVisibility
+} from '../../utils/workoutVisibility';
 
 const DEFAULT_CLASSIC_CONTENT = `WOD: "THE IRON FORGE"
 4 Rondas por tiempo (Cap: 20 min):
@@ -39,7 +45,8 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
   const isEditing = Boolean(routineToEdit?.id);
 
   const [title, setTitle] = useState('');
-  const [zone, setZone] = useState(defaultZone); // 'competitors' | 'traditional'
+  const [visibility, setVisibility] = useState(''); // 'competidor' | 'gimnasio' | 'ambos' (obligatorio)
+  const [visibilityError, setVisibilityError] = useState(null);
   const [dayId, setDayId] = useState('mon');
   const [muscleGroup, setMuscleGroup] = useState('full_body');
   const [duration, setDuration] = useState('50 MIN');
@@ -68,13 +75,13 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
   useEffect(() => {
     if (!isOpen) return;
 
+    setVisibilityError(null);
+
     if (routineToEdit) {
-      const detectedZone =
-        routineToEdit.zone ||
-        (routineToEdit.category === 'crossfit_competitor' ? 'competitors' : 'traditional');
+      const detectedVisibility = resolveWorkoutVisibility(routineToEdit) || '';
 
       setTitle(routineToEdit.title || '');
-      setZone(detectedZone);
+      setVisibility(detectedVisibility);
       setDayId(routineToEdit.dayId || 'mon');
       setMuscleGroup(routineToEdit.muscleGroup && routineToEdit.muscleGroup !== 'crossfit_wod' ? routineToEdit.muscleGroup : 'full_body');
       setDuration(routineToEdit.duration || '50 MIN');
@@ -110,7 +117,7 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
       }
     } else {
       setTitle('');
-      setZone(defaultZone);
+      setVisibility('');
       setDayId('mon');
       setMuscleGroup('full_body');
       setDuration('50 MIN');
@@ -234,15 +241,28 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
+    if (!isValidWorkoutVisibility(visibility)) {
+      setVisibilityError('Debes seleccionar la visibilidad del entrenamiento (Competidor, Gimnasio o Ambos).');
+      return;
+    }
+
+    const derivedZone = deriveZoneFromVisibility(visibility, routineToEdit?.zone || defaultZone) || 'traditional';
+    const isCompetitorOnly = visibility === 'competidor';
+    const isBoth = visibility === 'ambos';
 
     const workoutData = {
       id: isEditing ? routineToEdit.id : generateSecureId('wod'),
-      zone,
+      visibility,
+      zone: derivedZone,
       dayId,
-      muscleGroup: zone === 'traditional' ? muscleGroup : 'crossfit_wod',
+      muscleGroup: isCompetitorOnly ? 'crossfit_wod' : muscleGroup,
       title: title.trim(),
-      category: zone === 'competitors' ? 'crossfit_competitor' : 'gym',
-      type: zone === 'competitors' ? 'CROSSFIT COMPETITORS' : 'GIMNASIO / MUSCULACIÓN',
+      category: isCompetitorOnly ? 'crossfit_competitor' : (isBoth ? 'both' : 'gym'),
+      type: isCompetitorOnly
+        ? 'CROSSFIT COMPETITORS'
+        : isBoth
+          ? 'AMBOS (COMPETIDOR + GIMNASIO)'
+          : 'GIMNASIO / MUSCULACIÓN',
       duration: duration.trim() || '50 MIN',
       level: level.trim() || 'Todos los niveles',
       description: description.trim() || `Sesión diseñada por el Head Coach para ${DAYS_OF_WEEK.find(d => d.id === dayId)?.fullLabel}.`,
@@ -363,56 +383,61 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
 
         {/* Form */}
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {/* Target Zone Selector */}
+          {/* Obligatory Visibility Selector */}
           <div>
             <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
-              ZONA DE ENTRENAMIENTO
+              VISIBILIDAD DEL ENTRENAMIENTO *
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <button
-                type="button"
-                onClick={() => setZone('competitors')}
-                style={{
-                  padding: '10px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: zone === 'competitors' ? '1.5px solid var(--brand-pink)' : '1px solid var(--border-subtle)',
-                  background: zone === 'competitors' ? 'rgba(255, 45, 120, 0.12)' : 'var(--bg-secondary)',
-                  color: zone === 'competitors' ? 'var(--brand-pink)' : 'var(--text-secondary)',
-                  fontSize: '12px',
-                  fontWeight: '800',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  cursor: 'pointer'
-                }}
-              >
-                <Flame size={15} color="var(--brand-pink)" />
-                <span>Zona Competidores</span>
-              </button>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+              {WORKOUT_VISIBILITY_OPTIONS.map(opt => {
+                const selected = visibility === opt.id;
+                const Icon = opt.id === 'competidor' ? Flame : opt.id === 'gimnasio' ? Dumbbell : Users;
+                const activeColor = opt.id === 'competidor'
+                  ? 'var(--brand-pink)'
+                  : opt.id === 'gimnasio'
+                    ? 'var(--brand-purple)'
+                    : '#059669';
+                const activeBg = opt.id === 'competidor'
+                  ? 'rgba(255, 45, 120, 0.12)'
+                  : opt.id === 'gimnasio'
+                    ? 'var(--brand-purple-tint)'
+                    : 'rgba(16, 185, 129, 0.12)';
 
-              <button
-                type="button"
-                onClick={() => setZone('traditional')}
-                style={{
-                  padding: '10px',
-                  borderRadius: 'var(--radius-sm)',
-                  border: zone === 'traditional' ? '1.5px solid var(--brand-purple)' : '1px solid var(--border-subtle)',
-                  background: zone === 'traditional' ? 'var(--brand-purple-tint)' : 'var(--bg-secondary)',
-                  color: zone === 'traditional' ? 'var(--brand-purple)' : 'var(--text-secondary)',
-                  fontSize: '12px',
-                  fontWeight: '800',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  cursor: 'pointer'
-                }}
-              >
-                <Dumbbell size={15} color="var(--brand-purple)" />
-                <span>Gimnasio Tradicional</span>
-              </button>
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setVisibility(opt.id);
+                      setVisibilityError(null);
+                    }}
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: selected ? `1.5px solid ${activeColor}` : '1px solid var(--border-subtle)',
+                      background: selected ? activeBg : 'var(--bg-secondary)',
+                      color: selected ? activeColor : 'var(--text-secondary)',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px',
+                      cursor: 'pointer'
+                    }}
+                    title={opt.description}
+                  >
+                    <Icon size={14} color={selected ? activeColor : 'currentColor'} />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
+            {visibilityError && (
+              <p style={{ margin: '6px 0 0', fontSize: '11px', fontWeight: '700', color: '#dc2626' }}>
+                {visibilityError}
+              </p>
+            )}
           </div>
 
           {/* Routine Title */}
@@ -465,7 +490,7 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
               </select>
             </div>
 
-            {zone === 'traditional' ? (
+            {visibility !== 'competidor' ? (
               <div>
                 <label style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
                   GRUPO MUSCULAR

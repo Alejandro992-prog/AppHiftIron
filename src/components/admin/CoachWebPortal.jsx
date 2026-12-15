@@ -14,6 +14,7 @@ import {
   Search,
   Copy,
   Check,
+  CheckCircle2,
   ShieldAlert,
   Eye,
   LogOut,
@@ -50,6 +51,13 @@ import { groupService } from '../../services/groupService';
 import { membershipService } from '../../services/membershipService';
 import { RECOVERY_STATES, calculateThreeDayMovingAverage } from '../../utils/recoveryScore';
 import { formatLocalDate, getWeekDays, shiftWeekKey } from '../../utils/weekManager';
+import {
+  VISIBILITY_LABELS,
+  resolveWorkoutVisibility,
+  resolveUserProfileType,
+  filterWorkoutsByProfile,
+  filterWorkoutsForGroupAthletes
+} from '../../utils/workoutVisibility';
 
 export default function CoachWebPortal({
   onSwitchToMobileSimulator,
@@ -301,10 +309,10 @@ export default function CoachWebPortal({
       w.title?.toLowerCase().includes(routineSearch.toLowerCase()) ||
       w.type?.toLowerCase().includes(routineSearch.toLowerCase());
 
+    const vis = resolveWorkoutVisibility(w);
     const matchesCat =
       routineCategoryFilter === 'all' ||
-      (routineCategoryFilter === 'competitors' && w.category === 'crossfit_competitor') ||
-      (routineCategoryFilter === 'gym' && w.category !== 'crossfit_competitor');
+      vis === routineCategoryFilter;
 
     return matchesSearch && matchesCat;
   });
@@ -1518,11 +1526,14 @@ export default function CoachWebPortal({
                                     className="coach-web-day-select"
                                   >
                                     <option value="">-- Día de Descanso / Libre --</option>
-                                    {workouts.map(w => (
-                                      <option key={w.id} value={w.id}>
-                                        {w.title} ({w.type})
-                                      </option>
-                                    ))}
+                                    {filterWorkoutsByProfile(workouts, resolveUserProfileType(currentManagedAthlete)).map(w => {
+                                      const vis = resolveWorkoutVisibility(w);
+                                      return (
+                                        <option key={w.id} value={w.id}>
+                                          {w.title} ({VISIBILITY_LABELS[vis] || w.type})
+                                        </option>
+                                      );
+                                    })}
                                   </select>
 
                                   {assignedWorkout ? (
@@ -1743,11 +1754,14 @@ export default function CoachWebPortal({
                                     className="coach-web-day-select"
                                   >
                                     <option value="">-- Día de Descanso / Libre --</option>
-                                    {workouts.map(w => (
-                                      <option key={w.id} value={w.id}>
-                                        {w.title} ({w.type})
-                                      </option>
-                                    ))}
+                                    {filterWorkoutsForGroupAthletes(workouts, currentGroupAthletes).map(w => {
+                                      const vis = resolveWorkoutVisibility(w);
+                                      return (
+                                        <option key={w.id} value={w.id}>
+                                          {w.title} ({VISIBILITY_LABELS[vis] || w.type})
+                                        </option>
+                                      );
+                                    })}
                                   </select>
 
                                   {assignedWorkout ? (
@@ -1837,11 +1851,12 @@ export default function CoachWebPortal({
                         />
                       </div>
 
-                      <div style={{ display: 'flex', gap: '6px' }}>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         {[
                           { id: 'all', label: `Todas (${workouts.length})` },
-                          { id: 'competitors', label: 'CrossFit Competitors' },
-                          { id: 'gym', label: 'Musculación / Gym' }
+                          { id: 'competidor', label: 'Competidor' },
+                          { id: 'gimnasio', label: 'Gimnasio' },
+                          { id: 'ambos', label: 'Ambos' }
                         ].map(tab => (
                           <button
                             key={tab.id}
@@ -1866,21 +1881,42 @@ export default function CoachWebPortal({
                   {/* Routines Grid */}
                   <div className="coach-web-routines-grid">
                     {filteredRoutines.map(w => {
-                      const isComp = w.category === 'crossfit_competitor';
+                      const vis = resolveWorkoutVisibility(w);
+                      const isComp = vis === 'competidor';
+                      const isBoth = vis === 'ambos';
                       const isClassic = w.viewMode === 'classic';
+                      const badgeBg = isComp
+                        ? 'var(--brand-purple-tint)'
+                        : isBoth
+                          ? 'rgba(16, 185, 129, 0.12)'
+                          : 'rgba(2, 132, 199, 0.1)';
+                      const badgeColor = isComp
+                        ? 'var(--brand-purple)'
+                        : isBoth
+                          ? '#059669'
+                          : '#0284c7';
                       return (
                         <div key={w.id} className="coach-web-routine-card">
                           <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
-                            <span style={{
-                              fontSize: '10.5px',
-                              fontWeight: '800',
-                              padding: '3px 9px',
-                              borderRadius: 'var(--radius-full)',
-                              background: isComp ? 'var(--brand-purple-tint)' : 'rgba(2, 132, 199, 0.1)',
-                              color: isComp ? 'var(--brand-purple)' : '#0284c7'
-                            }}>
-                              {w.type || (isComp ? 'COMPETITORS' : 'GIMNASIO')}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{
+                                fontSize: '10.5px',
+                                fontWeight: '800',
+                                padding: '3px 9px',
+                                borderRadius: 'var(--radius-full)',
+                                background: badgeBg,
+                                color: badgeColor
+                              }}>
+                                {VISIBILITY_LABELS[vis] || 'Sin visibilidad'}
+                              </span>
+                              <span style={{
+                                fontSize: '10px',
+                                fontWeight: '700',
+                                color: 'var(--text-muted)'
+                              }}>
+                                {w.type || (isComp ? 'COMPETITORS' : 'GIMNASIO')}
+                              </span>
+                            </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                               <span style={{

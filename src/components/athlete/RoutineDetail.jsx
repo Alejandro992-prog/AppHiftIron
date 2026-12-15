@@ -26,6 +26,8 @@ import CompetitorAdaptationCard from '../competitors/CompetitorAdaptationCard';
 import { getExerciseAdaptation } from '../../utils/recoveryScore';
 
 import { boxAudio } from '../../utils/boxAudio';
+import { safeLogger } from '../../utils/validators';
+import { resolveUserProfileType, canProfileViewWorkout } from '../../utils/workoutVisibility';
 
 // Pitido optimizado usando el motor singleton de Web Audio (sin fugas de AudioContext)
 function playGroupBeep(freq = 880, duration = 0.15) {
@@ -54,9 +56,13 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
     openReadinessModal
   } = useWorkouts();
 
-  const isCompetitorWorkout = workout?.zone === 'competitors' || workout?.type?.toLowerCase().includes('competitor');
+  const userProfileType = resolveUserProfileType(currentUser);
+  const isCoachOrAdmin = userProfileType === 'admin' || (!currentUser?.isPreviewMode && Boolean(isAdmin));
+  const isCompetitorWorkout =
+    userProfileType === 'competidor' ||
+    (isCoachOrAdmin && (workout?.zone === 'competitors' || workout?.type?.toLowerCase().includes('competitor')));
   const todayEntry = getTodayReadiness(currentUser?.id);
-  const isCoachOrAdmin = Boolean(isAdmin || currentUser?.role === 'admin');
+  const hasVisibilityAccess = canProfileViewWorkout(userProfileType, workout);
 
 
   // Active section/group index (stepper)
@@ -69,7 +75,7 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
         setCopiedClassic(true);
         setTimeout(() => setCopiedClassic(false), 2000);
       } catch (e) {
-        console.error('Error copying classic content:', e);
+        safeLogger.error('Error copying classic content:', e);
       }
     }
   };
@@ -158,6 +164,35 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
   }, [isTimerRunning, soundEnabled, currentRound, totalRounds, currentSection]);
 
   if (!workout) return null;
+
+  if (!hasVisibilityAccess) {
+    return (
+      <div className="animate-fade-in" style={{
+        padding: '32px 20px',
+        textAlign: 'center',
+        background: 'var(--bg-secondary)',
+        borderRadius: 'var(--radius-lg)',
+        border: '1px solid var(--border-subtle)',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: '12px'
+      }}>
+        <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '900', color: 'var(--text-primary)' }}>
+          Acceso restringido a este entrenamiento
+        </h3>
+        <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)', maxWidth: '340px' }}>
+          Esta sesión no está habilitada para tu tipo de perfil.
+        </p>
+        {onBack && (
+          <button type="button" onClick={onBack} className="btn-primary" style={{ padding: '10px 18px', fontSize: '12.5px' }}>
+            <ArrowLeft size={14} />
+            <span>Volver</span>
+          </button>
+        )}
+      </div>
+    );
+  }
 
   // Block competitor workout if mandatory fatigue test has not been completed
   if (isCompetitorWorkout && !todayEntry && !isCoachOrAdmin) {

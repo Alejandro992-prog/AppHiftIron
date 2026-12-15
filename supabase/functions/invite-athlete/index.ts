@@ -10,7 +10,7 @@ const rawAllowedOrigin = Deno.env.get('APP_ORIGIN');
  * Evita la exposición de endpoints administrativos mediante wildcard '*'
  */
 const DEFAULT_PRODUCTION_ORIGIN = 'https://ironprogram-brown.vercel.app';
-const LOCALHOST_ORIGIN_REGEX = /^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{2,5})?$/;
+const MAX_BODY_BYTES = 16 * 1024; // 16 KB máximo para payload JSON de invitación
 
 const getAllowedOrigin = (requestOrigin: string | null): string => {
   const cleanReqOrigin = requestOrigin ? requestOrigin.trim().replace(/\/+$/, '') : '';
@@ -29,13 +29,10 @@ const getAllowedOrigin = (requestOrigin: string | null): string => {
     return allowedList[0] || 'null';
   }
 
-  // Fallback seguro si APP_ORIGIN no está definido en secrets:
-  // Solo permitir el origen productivo exacto y localhost / 127.0.0.1.
+  // Fallback fail-secure si APP_ORIGIN no está definido en secrets:
+  // Solo permitir el origen productivo exacto.
   if (cleanReqOrigin === DEFAULT_PRODUCTION_ORIGIN) {
     return DEFAULT_PRODUCTION_ORIGIN;
-  }
-  if (cleanReqOrigin && LOCALHOST_ORIGIN_REGEX.test(cleanReqOrigin)) {
-    return cleanReqOrigin;
   }
   return 'null';
 };
@@ -94,17 +91,8 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(req, { code: 'INVALID_SESSION', error: 'Sesión no válida o expirada' }, 401);
   }
 
-  // 2. Validar privilegios de administrador en app_metadata, email confirmado de superadmin o public.athletes
-  const isConfirmedSuperAdmin =
-    (user.email || '').trim().toLowerCase() === 'jx.pedrosa@gmail.com' &&
-    Boolean(user.email_confirmed_at);
-
-  let isCoachAdmin = user.app_metadata?.role === 'admin' || isConfirmedSuperAdmin;
-  if (isConfirmedSuperAdmin && user.app_metadata?.role !== 'admin') {
-    await adminClient.auth.admin.updateUserById(user.id, {
-      app_metadata: { ...(user.app_metadata || {}), role: 'admin' }
-    });
-  }
+  // 2. Validar privilegios de administrador estrictamente en app_metadata o public.athletes
+  let isCoachAdmin = user.app_metadata?.role === 'admin';
 
   if (!isCoachAdmin) {
     const { data: dbAthlete } = await adminClient
@@ -126,8 +114,23 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(req, { code: 'FORBIDDEN_ADMIN_ONLY', error: 'Acceso denegado: solo el Head Coach puede invitar atletas' }, 403);
   }
 
-  // 3. Validar payload recibido con Zod
-  const rawBody = await req.json().catch(() => null);
+  // 3. Validar tamaño máximo de payload (16 KB) y esquema con Zod
+  const contentLengthHeader = Number(req.headers.get('content-length') || 0);
+  if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_BODY_BYTES) {
+    return jsonResponse(req, { code: 'PAYLOAD_TOO_LARGE', error: 'La petición supera el tamaño máximo permitido.' }, 413);
+  }
+
+  const rawText = await req.text().catch(() => '');
+  if (!rawText || new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
+    return jsonResponse(req, { code: 'PAYLOAD_TOO_LARGE', error: 'La petición supera el tamaño máximo permitido o está vacía.' }, 413);
+  }
+
+  let rawBody: unknown = null;
+  try {
+    rawBody = JSON.parse(rawText);
+  } catch {
+    rawBody = null;
+  }
   const parsed = InvitePayloadSchema.safeParse(rawBody);
 
   if (!parsed.success) {
@@ -219,6 +222,13 @@ Deno.serve(async (req: Request) => {
 
   if (profileUpdateError) {
     console.error('[invite-athlete profile_update]:', profileUpdateError.code || 'UPDATE_FAILED');
+    await adminClient.auth.admin.deleteUser(newUserId).catch((delErr: unknown) => {
+      console.error('[invite-athlete rollback_failed]:', delErr instanceof Error ? delErr.message : 'UNKNOWN');
+    });
+    return jsonResponse(req, {
+      code: 'DB_TRIGGER_ERROR',
+      error: 'Error al configurar el perfil del atleta.'
+    }, 500);
   }
 
   return jsonResponse(req, {

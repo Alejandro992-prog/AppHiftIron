@@ -274,14 +274,7 @@ async function verifyAdminCaller(authHeader, supabaseUrl, supabaseAnonKey) {
     }
 
     // 1. Validar rol admin estrictamente en app_metadata (NUNCA en user_metadata)
-    const isAppMetaAdmin = user.app_metadata?.role === 'admin';
-
-    // 2. Superadmin maestro con email confirmado
-    const isConfirmedSuperAdmin =
-      String(user.email || '').trim().toLowerCase() === 'jx.pedrosa@gmail.com' &&
-      Boolean(user.email_confirmed_at);
-
-    if (isAppMetaAdmin || isConfirmedSuperAdmin) {
+    if (user.app_metadata?.role === 'admin') {
       return { ok: true, userId: user.id };
     }
 

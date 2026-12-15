@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 const ZoneEnum = z.enum(['traditional', 'competitors']);
+export const WorkoutVisibilityEnum = z.enum(['competidor', 'gimnasio', 'ambos'], {
+  error: 'Debes seleccionar la visibilidad del entrenamiento (competidor, gimnasio o ambos).'
+});
 const UuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const UuidSchema = z.string().regex(UuidRegex, 'Identificador UUID no válido');
 
@@ -33,7 +36,7 @@ export const AthletePayloadSchema = z.object({
   experience: cleanText(50).nullable().optional(),
   injuries: cleanText(200).nullable().optional(),
   subscription_renewal_date: cleanText(30).nullable().optional(),
-  group_id: cleanText(64).nullable().optional(),
+  group_id: UuidSchema.nullable().optional(),
   onboarding_completed: z.boolean().optional().default(true),
   billing_status: z.enum(['trial', 'active', 'expired', 'past_due', 'cancelled']).optional().default('active'),
   trial_started_at: cleanText(50).nullable().optional(),
@@ -51,7 +54,7 @@ export const GymRegistrationSchema = z.object({
   experience: cleanText(50).optional().default('Principiante (< 1 año)'),
   focus: cleanText(100).optional().default('Hipertrofia & Fuerza'),
   acceptTerms: z.literal(true, {
-    errorMap: () => ({ message: 'Debes aceptar la política de privacidad para crear tu cuenta.' })
+    error: 'Debes aceptar la política de privacidad para crear tu cuenta.'
   }),
   healthReadinessConsent: z.boolean().optional().default(false)
 });
@@ -68,7 +71,7 @@ export const CompetitorOnboardingSchema = z.object({
     .max(128, 'La contraseña no puede superar 128 caracteres.')
     .optional(),
   acceptTerms: z.literal(true, {
-    errorMap: () => ({ message: 'Debes aceptar las condiciones de servicio y privacidad.' })
+    error: 'Debes aceptar las condiciones de servicio y privacidad.'
   }),
   healthReadinessConsent: z.boolean().optional().default(false)
 });
@@ -200,7 +203,7 @@ export const TimerSettingsSchema = z
       const totalPages = val.windowParts.reduce((acc, part) => acc + (part.pages?.length || 0), 0);
       if (totalPages > 6) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'El máximo permitido es de 6 láminas PDF entre las 3 partes.'
         });
       }
@@ -209,6 +212,7 @@ export const TimerSettingsSchema = z
 
 export const WorkoutPayloadSchema = z.object({
   id: cleanText(80),
+  visibility: WorkoutVisibilityEnum,
   zone: ZoneEnum.default('traditional'),
   day_id: cleanText(20).nullable().optional(),
   muscle_group: cleanText(50).nullable().optional(),
@@ -223,10 +227,25 @@ export const WorkoutPayloadSchema = z.object({
   classic_content: z.string().max(10000).nullable().optional().default(''),
   timer_settings: TimerSettingsSchema.optional().default({}),
   updated_at: cleanText(50).optional()
+}).superRefine((val, ctx) => {
+  if (val.visibility === 'competidor' && val.zone !== 'competitors') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['zone'],
+      message: 'Un entrenamiento con visibilidad "competidor" debe pertenecer a la zona "competitors".'
+    });
+  }
+  if (val.visibility === 'gimnasio' && val.zone !== 'traditional') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['zone'],
+      message: 'Un entrenamiento con visibilidad "gimnasio" debe pertenecer a la zona "traditional".'
+    });
+  }
 });
 
 export const GroupPayloadSchema = z.object({
-  id: cleanText(80).optional(),
+  id: UuidSchema.optional(),
   name: cleanText(100).refine((val) => val.length > 0, 'El nombre del grupo es obligatorio'),
   description: cleanText(500).nullable().optional().default(''),
   color: cleanText(30).default('#ff2d78'),
@@ -254,7 +273,7 @@ export const UserConsentsPayloadSchema = z.object({
 export const AccessZoneSchema = z.enum(['traditional', 'competitors', 'open_box']);
 
 export const PlanPayloadSchema = z.object({
-  id: cleanText(80).optional(),
+  id: UuidSchema.optional(),
   name: cleanText(100).refine((val) => val.length > 0, 'El nombre del plan es obligatorio'),
   description: cleanText(500).nullable().optional(),
   billing_type: z.enum(['sessions', 'time_based']).default('time_based'),
@@ -268,9 +287,9 @@ export const PlanPayloadSchema = z.object({
 });
 
 export const SubscriptionPayloadSchema = z.object({
-  id: cleanText(80).optional(),
+  id: UuidSchema.optional(),
   athlete_id: UuidSchema,
-  plan_id: cleanText(80).refine((val) => val.length > 0, 'El plan es obligatorio'),
+  plan_id: UuidSchema,
   status: z.enum(['active', 'expired', 'exhausted', 'cancelled', 'paused']).default('active'),
   start_date: cleanText(20),
   end_date: cleanText(20),

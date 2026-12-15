@@ -11,21 +11,21 @@ const STORAGE_KEY_GROUPS = 'hift_groups_v1';
 
 const INITIAL_GROUPS = [
   {
-    id: 'grp-competitors-am',
+    id: 'a1111111-1111-4111-a111-111111111111',
     name: 'Competitors — Turno Mañana',
     description: 'Atletas enfocados en halterofilia pesada, gimnásticos avanzados y WODs Open/Quarterfinals.',
     color: '#ff2d78',
     created_at: new Date().toISOString()
   },
   {
-    id: 'grp-crossfit-tarde',
+    id: 'a2222222-2222-4222-a222-222222222222',
     name: 'CrossFit WOD — Turno Tarde',
     description: 'Grupo general de acondicionamiento metabólico y fuerza.',
     color: '#a855f7',
     created_at: new Date().toISOString()
   },
   {
-    id: 'grp-fundamentals',
+    id: 'a3333333-3333-4333-a333-333333333333',
     name: 'Iniciación & Técnica',
     description: 'Nuevas incorporaciones trabajando bases de movilidad y levantamientos olímpicos.',
     color: '#3b82f6',
@@ -89,7 +89,7 @@ export const groupService = {
    */
   async createGroup(inputDto) {
     const validated = validateGroupPayload(inputDto);
-    const groupId = validated.id || generateSecureId('grp');
+    const groupId = validated.id || generateSecureId();
     const payload = { ...validated, id: groupId };
 
     if (!isSupabaseConfigured || !supabase) {
@@ -112,11 +112,8 @@ export const groupService = {
       saveLocalGroups([data, ...current.filter(g => g.id !== data.id)]);
       return data;
     } catch (err) {
-      safeLogger.warn('[groupService.createGroup] Fallback a local storage:', err.message);
-      const current = getLocalGroups();
-      const updated = [payload, ...current.filter(g => g.id !== payload.id)];
-      saveLocalGroups(updated);
-      return payload;
+      safeLogger.error('[groupService.createGroup]:', err);
+      throw new Error(formatSafeErrorMessage(err, 'No se pudo crear el grupo en la base de datos.'));
     }
   },
 
@@ -147,11 +144,8 @@ export const groupService = {
       saveLocalGroups(current.map(g => (g.id === id ? data : g)));
       return data;
     } catch (err) {
-      safeLogger.warn('[groupService.updateGroup] Fallback a local storage:', err.message);
-      const current = getLocalGroups();
-      const updated = current.map(g => (g.id === id ? { ...g, ...validated } : g));
-      saveLocalGroups(updated);
-      return validated;
+      safeLogger.error('[groupService.updateGroup]:', err);
+      throw new Error(formatSafeErrorMessage(err, 'No se pudo actualizar el grupo en la base de datos.'));
     }
   },
 
@@ -178,11 +172,8 @@ export const groupService = {
       saveLocalGroups(current.filter(g => g.id !== id));
       return true;
     } catch (err) {
-      safeLogger.warn('[groupService.deleteGroup] Fallback a local storage:', err.message);
-      const current = getLocalGroups();
-      const updated = current.filter(g => g.id !== id);
-      saveLocalGroups(updated);
-      return true;
+      safeLogger.error('[groupService.deleteGroup]:', err);
+      throw new Error(formatSafeErrorMessage(err, 'No se pudo eliminar el grupo de la base de datos.'));
     }
   },
 

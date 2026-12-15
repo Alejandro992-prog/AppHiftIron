@@ -116,6 +116,7 @@ describe('Aislamiento de entornos, onboarding Competidores, trial 15 días y Mod
     const sampleJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=';
     const validWorkout = validateWorkoutPayload({
       id: 'wod-window-1',
+      visibility: 'competidor',
       zone: 'competitors',
       title: 'Sesión Modo Ventana 2 Partes',
       timerSettings: {
@@ -142,6 +143,7 @@ describe('Aislamiento de entornos, onboarding Competidores, trial 15 días y Mod
     expect(() =>
       validateWorkoutPayload({
         id: 'wod-bad-svg',
+        visibility: 'competidor',
         zone: 'competitors',
         title: 'Intento XSS SVG',
         timerSettings: {

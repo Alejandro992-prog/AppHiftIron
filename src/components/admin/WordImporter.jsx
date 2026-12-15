@@ -14,7 +14,8 @@ import {
   ScanText,
   ChevronRight,
   Flame,
-  Dumbbell
+  Dumbbell,
+  Users
 } from 'lucide-react';
 import { extractTextFromFile, parseWorkoutText } from '../../utils/documentParser';
 import { renderPdfToImages } from '../../utils/pdfParser';
@@ -22,6 +23,12 @@ import { parseWorkoutFromEncodedImages, buildBlockTimerLabel } from '../../utils
 import { DAYS_OF_WEEK, SAMPLE_WORD_TEXT } from '../../data/initialWorkouts';
 import { useWorkouts } from '../../context/WorkoutContext';
 import { generateSecureId, safeLogger, validateWorkoutPayload } from '../../utils/validators';
+import {
+  WORKOUT_VISIBILITY_OPTIONS,
+  VISIBILITY_LABELS,
+  isValidWorkoutVisibility,
+  deriveZoneFromVisibility
+} from '../../utils/workoutVisibility';
 
 const LILAC_PRIMARY = '#7028D8';
 const LILAC_SOFT = '#F3EEFF';
@@ -314,8 +321,8 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
   // 2 Modos diferenciados: 'window' (Modo ventana) | 'document_read' (Modo lectura de documento)
   const [importMode, setImportMode] = useState('window');
 
-  // Metadatos comunes
-  const [targetZone, setTargetZone] = useState('competitors');
+  // Metadatos comunes (visibilidad obligatoria sin preselección)
+  const [targetVisibility, setTargetVisibility] = useState('');
   const [targetDayId, setTargetDayId] = useState('mon');
   const [workoutTitle, setWorkoutTitle] = useState('SESIÓN DEL DÍA · IRON PROGRAM');
   const [coachName, setCoachName] = useState('Head Coach');
@@ -489,14 +496,28 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
       };
     });
 
+    if (!isValidWorkoutVisibility(targetVisibility)) {
+      setErrorMsg('Debes seleccionar la visibilidad del entrenamiento (Competidor, Gimnasio o Ambos) antes de publicar.');
+      return;
+    }
+
+    const derivedZone = deriveZoneFromVisibility(targetVisibility) || 'traditional';
+    const isCompetitorOnly = targetVisibility === 'competidor';
+    const isBoth = targetVisibility === 'ambos';
+
     const newWorkout = {
       id: generateSecureId('wod'),
-      zone: targetZone,
+      visibility: targetVisibility,
+      zone: derivedZone,
       dayId: targetDayId,
       muscleGroup: 'full_body',
       title: (workoutTitle || 'ENTRENAMIENTO EN VENTANA').trim(),
-      category: targetZone === 'competitors' ? 'wod' : 'gym',
-      type: targetZone === 'competitors' ? 'COMPETIDORES · VENTANA PDF' : 'GIMNASIO · VENTANA PDF',
+      category: isCompetitorOnly ? 'wod' : (isBoth ? 'both' : 'gym'),
+      type: isCompetitorOnly
+        ? 'COMPETIDORES · VENTANA PDF'
+        : isBoth
+          ? 'AMBOS · VENTANA PDF'
+          : 'GIMNASIO · VENTANA PDF',
       duration: '50 MIN',
       level: 'Personalizado',
       description: `Entrenamiento con ${populatedParts.length} parte(s) PDF enmarcada(s) y ${builtSections.length} cronómetro(s) encadenado(s).`,
@@ -550,7 +571,8 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
       if (activeParts.length === 1 && activeParts[0].fileType === 'docx' && activeParts[0].rawFile) {
         const { text } = await extractTextFromFile(activeParts[0].rawFile);
         const parsed = parseWorkoutText(text, targetDayId);
-        parsed.zone = targetZone;
+        parsed.visibility = isValidWorkoutVisibility(targetVisibility) ? targetVisibility : undefined;
+        parsed.zone = deriveZoneFromVisibility(targetVisibility) || parsed.zone;
         parsed.dayId = targetDayId;
         parsed.timerSettings = {
           ...(parsed.timerSettings || {}),
@@ -584,7 +606,8 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
           },
           activeParts.length
         );
-        extracted.zone = targetZone;
+        extracted.visibility = isValidWorkoutVisibility(targetVisibility) ? targetVisibility : undefined;
+        extracted.zone = deriveZoneFromVisibility(targetVisibility) || extracted.zone;
         extracted.dayId = targetDayId;
         extracted.timerSettings = {
           ...(extracted.timerSettings || {}),
@@ -606,7 +629,8 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
           }
           const localParsed = parseWorkoutText(mergedText.trim(), targetDayId);
           if (localParsed?.sections?.length > 0) {
-            localParsed.zone = targetZone;
+            localParsed.visibility = isValidWorkoutVisibility(targetVisibility) ? targetVisibility : undefined;
+            localParsed.zone = deriveZoneFromVisibility(targetVisibility) || localParsed.zone;
             localParsed.dayId = targetDayId;
             localParsed.timerSettings = {
               ...(localParsed.timerSettings || {}),
@@ -639,7 +663,8 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
     }
     try {
       const workout = parseWorkoutText(pastedText, targetDayId);
-      workout.zone = targetZone;
+      workout.visibility = isValidWorkoutVisibility(targetVisibility) ? targetVisibility : undefined;
+      workout.zone = deriveZoneFromVisibility(targetVisibility) || workout.zone;
       workout.dayId = targetDayId;
       workout.timerSettings = {
         ...(workout.timerSettings || {}),
@@ -678,9 +703,20 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
 
   const handlePublishParsedWorkout = () => {
     if (!parsedWorkout) return;
+    const effectiveVisibility = isValidWorkoutVisibility(targetVisibility)
+      ? targetVisibility
+      : parsedWorkout.visibility;
+
+    if (!isValidWorkoutVisibility(effectiveVisibility)) {
+      setErrorMsg('Debes seleccionar la visibilidad del entrenamiento (Competidor, Gimnasio o Ambos) antes de publicar.');
+      return;
+    }
+
+    const derivedZone = deriveZoneFromVisibility(effectiveVisibility, parsedWorkout.zone) || 'traditional';
     const completeWorkout = {
       ...parsedWorkout,
-      zone: parsedWorkout.zone || targetZone,
+      visibility: effectiveVisibility,
+      zone: derivedZone,
       dayId: parsedWorkout.dayId || targetDayId,
       timerSettings: {
         enabled: false,
@@ -741,44 +777,42 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
             </h2>
           </div>
 
-          {/* Selector de entorno destino (Competidores vs Gimnasio) */}
-          <div style={{ display: 'flex', gap: '6px', background: '#f8fafc', padding: '4px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-            <button
-              type="button"
-              onClick={() => setTargetZone('competitors')}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '8px',
-                fontSize: '11.5px',
-                fontWeight: '800',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                background: targetZone === 'competitors' ? LILAC_PRIMARY : 'transparent',
-                color: targetZone === 'competitors' ? '#ffffff' : '#475569'
-              }}
-            >
-              <Flame size={13} />
-              <span>Competidores</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTargetZone('traditional')}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '8px',
-                fontSize: '11.5px',
-                fontWeight: '800',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                background: targetZone === 'traditional' ? LILAC_PRIMARY : 'transparent',
-                color: targetZone === 'traditional' ? '#ffffff' : '#475569'
-              }}
-            >
-              <Dumbbell size={13} />
-              <span>Gimnasio</span>
-            </button>
+          {/* Selector obligatorio de visibilidad (Competidor | Gimnasio | Ambos) */}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+            <span style={{ fontSize: '10px', fontWeight: '800', color: !isValidWorkoutVisibility(targetVisibility) ? '#dc2626' : '#475569', textTransform: 'uppercase' }}>
+              Visibilidad obligatoria *
+            </span>
+            <div style={{ display: 'flex', gap: '6px', background: '#f8fafc', padding: '4px', borderRadius: '12px', border: !isValidWorkoutVisibility(targetVisibility) ? '1.5px solid rgba(220, 38, 38, 0.45)' : '1px solid #e2e8f0' }}>
+              {WORKOUT_VISIBILITY_OPTIONS.map(opt => {
+                const selected = targetVisibility === opt.id;
+                const Icon = opt.id === 'competidor' ? Flame : opt.id === 'gimnasio' ? Dumbbell : Users;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setTargetVisibility(opt.id);
+                      setErrorMsg(null);
+                    }}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: '8px',
+                      fontSize: '11.5px',
+                      fontWeight: '800',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      background: selected ? LILAC_PRIMARY : 'transparent',
+                      color: selected ? '#ffffff' : '#475569'
+                    }}
+                    title={opt.description}
+                  >
+                    <Icon size={13} />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -1440,7 +1474,11 @@ export default function WordImporter({ onWorkoutPublished, onWorkoutImported }) 
             }}
           >
             <ChevronRight size={17} />
-            <span>Publicar entrenamiento en {targetZone === 'competitors' ? 'Competidores' : 'Gimnasio'}</span>
+            <span>
+              {isValidWorkoutVisibility(targetVisibility)
+                ? `Publicar entrenamiento (${VISIBILITY_LABELS[targetVisibility]})`
+                : 'Selecciona Visibilidad para Publicar'}
+            </span>
           </button>
         </div>
       )}

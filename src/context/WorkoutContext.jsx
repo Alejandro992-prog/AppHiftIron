@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { INITIAL_WORKOUTS, INITIAL_PRS } from '../data/initialWorkouts';
 import { useAuth } from './AuthContext';
 import confetti from 'canvas-confetti';
@@ -26,6 +26,12 @@ import {
   testSupabaseConnection
 } from '../services/supabaseService';
 import { generateSecureId, safeLogger } from '../utils/validators';
+import {
+  resolveUserProfileType,
+  canProfileViewWorkout,
+  filterWorkoutsByProfile,
+  isWorkoutVisibleInZone
+} from '../utils/workoutVisibility';
 
 const WorkoutContext = createContext();
 
@@ -60,7 +66,8 @@ const INITIAL_ATHLETE_PLANS = {
 };
 
 export function WorkoutProvider({ children }) {
-  const { currentUser } = useAuth();
+  const { currentUser, athletes } = useAuth();
+  const userProfileType = useMemo(() => resolveUserProfileType(currentUser), [currentUser]);
 
   // Navigation Zone: Always starts on 'dashboard' so the user always chooses Competidor vs Gimnasio first
   const [activeZone, setActiveZone] = useState('dashboard');
@@ -82,35 +89,19 @@ export function WorkoutProvider({ children }) {
   });
 
   // Multi-week assignments for individual athletes en memoria (nutrido desde Supabase)
-  const [weeklyAthletePlans, setWeeklyAthletePlans] = useState(() => {
-    const currentWk = getWeekKey(new Date());
-    const initial = {};
-    Object.keys(INITIAL_ATHLETE_PLANS).forEach(athleteId => {
-      initial[athleteId] = {
-        [currentWk]: { ...INITIAL_ATHLETE_PLANS[athleteId] }
-      };
-    });
-    return initial;
-  });
+  const [weeklyAthletePlans, setWeeklyAthletePlans] = useState({});
 
   // Multi-week assignments for general Box Competitors programming en memoria
   const [boxWeeklySchedule, setBoxWeeklySchedule] = useState({});
 
   // Multi-week assignments for Groups (Turnos/Grupos horarios)
-  const [weeklyGroupPlans, setWeeklyGroupPlans] = useState(() => {
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('weekly_group_plans') : null;
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [weeklyGroupPlans, setWeeklyGroupPlans] = useState({});
 
   // Selected athlete in Admin Plan Manager (default: 'user-athlete-1')
   const [managingAthleteId, setManagingAthleteId] = useState('user-athlete-1');
 
-  // Workouts database en memoria
-  const [workouts, setWorkouts] = useState(INITIAL_WORKOUTS);
+  // Workouts database en memoria (vacío hasta autenticar y resolver perfil)
+  const [workouts, setWorkouts] = useState([]);
 
   // PRs (Personal Records) en memoria
   const [prs, setPrs] = useState(INITIAL_PRS);
@@ -121,31 +112,26 @@ export function WorkoutProvider({ children }) {
   // Completed exercises checklist state en memoria
   const [completedExercises, setCompletedExercises] = useState({});
 
-  // Currently opened workout detail
-  const [activeWorkoutDetail, setActiveWorkoutDetail] = useState(null);
+  // Currently opened workout detail (con guard estricto por perfil)
+  const [activeWorkoutDetail, setActiveWorkoutDetailState] = useState(null);
+  const setActiveWorkoutDetail = useCallback((workout) => {
+    if (!workout) {
+      setActiveWorkoutDetailState(null);
+      return;
+    }
+    if (!canProfileViewWorkout(userProfileType, workout)) {
+      safeLogger.warn('Acceso denegado: el entrenamiento no corresponde a la visibilidad del perfil activo.');
+      setActiveWorkoutDetailState(null);
+      return;
+    }
+    setActiveWorkoutDetailState(workout);
+  }, [userProfileType]);
 
   // Readiness / RPE Daily check-in logs
   const getTodayKey = () => formatLocalDate(new Date());
 
   // Readiness / RPE Daily check-in logs (cargado de forma aislada y privada por cada atleta)
   const [readinessLogs, setReadinessLogs] = useState({});
-
-  // Sincronización inicial de catálogos generales desde Supabase
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-
-    fetchWorkoutsFromSupabase().then(remoteWorkouts => {
-      if (remoteWorkouts && remoteWorkouts.length > 0) {
-        setWorkouts(remoteWorkouts);
-      }
-    });
-
-    fetchBoxScheduleFromSupabase().then(remoteSchedule => {
-      if (remoteSchedule && Object.keys(remoteSchedule).length > 0) {
-        setBoxWeeklySchedule(remoteSchedule);
-      }
-    });
-  }, []);
 
   // Deload mode flag for active user
   const [isDeloadMode, setIsDeloadMode] = useState(false);
@@ -253,27 +239,65 @@ export function WorkoutProvider({ children }) {
   if (currentUser?.id !== prevLoggedUserId) {
     setPrevLoggedUserId(currentUser?.id);
     setActiveZone('dashboard');
-    setActiveWorkoutDetail(null);
+    setActiveWorkoutDetailState(null);
     setCompletedExercises({});
     setPrs([]);
     setPerformanceLogs([]);
     setReadinessLogs({});
     setWeeklyAthletePlans({});
+    setWeeklyGroupPlans({});
+    setBoxWeeklySchedule({});
+    setWorkouts([]);
     setIsDeloadMode(false);
-    if (!currentUser?.id) {
-      setBoxWeeklySchedule({});
-      setWorkouts(INITIAL_WORKOUTS.filter(w => w.zone === 'traditional'));
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('weekly_group_plans');
+      }
+    } catch {
+      // Ignorar errores de almacenamiento
     }
   }
 
-  // Cargar datos privados del usuario desde Supabase ÚNICAMENTE cuando está autenticado
+  // Cargar datos privados y rutinas filtradas por perfil ÚNICAMENTE cuando está autenticado
   const currentUserId = currentUser?.id;
-  const isCoach = currentUser?.role === 'admin';
+  const isCoach = currentUser?.role === 'admin' && !currentUser?.isPreviewMode;
   useEffect(() => {
-    if (!isSupabaseConfigured || !currentUserId) return;
+    if (!currentUserId || !userProfileType) {
+      setWorkouts([]);
+      setBoxWeeklySchedule({});
+      return;
+    }
+
+    let cancelled = false;
+
+    if (!isSupabaseConfigured) {
+      setWorkouts(filterWorkoutsByProfile(INITIAL_WORKOUTS, userProfileType));
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    fetchWorkoutsFromSupabase(userProfileType).then(remoteWorkouts => {
+      if (cancelled) return;
+      if (Array.isArray(remoteWorkouts)) {
+        setWorkouts(remoteWorkouts);
+      }
+    });
+
+    if (userProfileType === 'admin' || userProfileType === 'competidor') {
+      fetchBoxScheduleFromSupabase().then(remoteSchedule => {
+        if (cancelled) return;
+        if (remoteSchedule && Object.keys(remoteSchedule).length > 0) {
+          setBoxWeeklySchedule(remoteSchedule);
+        }
+      });
+    } else {
+      setBoxWeeklySchedule({});
+    }
 
     // Si es Coach carga planes de todos los alumnos; si es atleta acota a su ID
     fetchWeeklyPlansFromSupabase(isCoach ? null : currentUserId).then(remotePlans => {
+      if (cancelled) return;
       if (remotePlans && Object.keys(remotePlans).length > 0) {
         setWeeklyAthletePlans(remotePlans);
       }
@@ -281,29 +305,37 @@ export function WorkoutProvider({ children }) {
 
     // Minimización RGPD Art. 9: Los atletas solo descargan su propio historial de fatiga y salud
     fetchReadinessLogsFromSupabase(isCoach ? null : currentUserId).then(remoteReadiness => {
+      if (cancelled) return;
       if (remoteReadiness && Object.keys(remoteReadiness).length > 0) {
         setReadinessLogs(prev => ({ ...prev, ...remoteReadiness }));
       }
     });
 
     fetchCompletedExercisesFromSupabase(currentUserId).then(remoteExercises => {
+      if (cancelled) return;
       if (remoteExercises) {
         setCompletedExercises(remoteExercises);
       }
     });
 
     fetchPrsFromSupabase(currentUserId).then(remotePrs => {
+      if (cancelled) return;
       if (remotePrs) {
         setPrs(remotePrs);
       }
     });
 
     fetchPerformanceLogsFromSupabase(currentUserId).then(remoteLogs => {
+      if (cancelled) return;
       if (remoteLogs) {
         setPerformanceLogs(remoteLogs);
       }
     });
-  }, [currentUserId, isCoach]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, isCoach, userProfileType]);
 
   // Toggle exercise checkbox y sincronizar en Supabase (sin localStorage)
   const toggleExercise = (key) => {
@@ -355,7 +387,12 @@ export function WorkoutProvider({ children }) {
       return next;
     });
     if (activeWorkoutDetail && activeWorkoutDetail.id === id) {
-      setActiveWorkoutDetail(prev => ({ ...prev, ...updatedData }));
+      const mergedDetail = { ...activeWorkoutDetail, ...updatedData };
+      if (canProfileViewWorkout(userProfileType, mergedDetail)) {
+        setActiveWorkoutDetailState(mergedDetail);
+      } else {
+        setActiveWorkoutDetailState(null);
+      }
     }
   };
 
@@ -367,7 +404,7 @@ export function WorkoutProvider({ children }) {
     }
     setWorkouts(prev => prev.filter(w => w.id !== id));
     if (activeWorkoutDetail && activeWorkoutDetail.id === id) {
-      setActiveWorkoutDetail(null);
+      setActiveWorkoutDetailState(null);
     }
     if (isSupabaseConfigured) {
       deleteWorkoutFromSupabase(id);
@@ -379,6 +416,17 @@ export function WorkoutProvider({ children }) {
     if (!isCoachAdmin) {
       safeLogger.warn('Violación de autorización: Solo el Head Coach puede programar rutinas para alumnos.');
       return;
+    }
+    if (workoutId) {
+      const targetWorkout = workouts.find(w => w.id === workoutId);
+      const targetAthlete = Array.isArray(athletes) ? athletes.find(a => a.id === athleteId) : null;
+      if (targetWorkout && targetAthlete) {
+        const targetProfile = resolveUserProfileType(targetAthlete);
+        if (targetProfile && targetProfile !== 'admin' && !canProfileViewWorkout(targetProfile, targetWorkout)) {
+          safeLogger.warn('Asignación bloqueada: el entrenamiento no es compatible con la visibilidad del atleta.');
+          return;
+        }
+      }
     }
     setWeeklyAthletePlans(prev => {
       const athleteWeeks = prev[athleteId] || {};
@@ -407,7 +455,7 @@ export function WorkoutProvider({ children }) {
     }
     setWeeklyAthletePlans(prev => {
       const athleteWeeks = prev[athleteId] || {};
-      const sourcePlan = athleteWeeks[fromWeekKey] || INITIAL_ATHLETE_PLANS[athleteId] || {};
+      const sourcePlan = athleteWeeks[fromWeekKey] || (!isSupabaseConfigured ? INITIAL_ATHLETE_PLANS[athleteId] : null) || {};
       if (isSupabaseConfigured) {
         Object.entries(sourcePlan).forEach(([dId, wId]) => {
           saveWeeklyPlanInSupabase(athleteId, toWeekKey, dId, wId || null);
@@ -424,13 +472,29 @@ export function WorkoutProvider({ children }) {
     celebrateCompletion();
   };
 
-  // Asignar rutina a un GRUPO completo (y a todos los alumnos de ese grupo) para un día y semana específicos
+  // Asignar rutina a un GRUPO completo (y a los alumnos compatibles de ese grupo) para un día y semana específicos
   const assignWorkoutToGroupDay = (groupId, athleteIds = [], dayId, workoutId, weekKey = selectedWeek) => {
     if (!isCoachAdmin) {
       safeLogger.warn('Violación de autorización: Solo el Head Coach puede programar rutinas por grupo.');
       return;
     }
     if (!groupId) return;
+
+    const targetWorkout = workoutId ? workouts.find(w => w.id === workoutId) : null;
+    const compatibleAthleteIds = Array.isArray(athleteIds)
+      ? athleteIds.filter(athId => {
+          if (!targetWorkout) return true;
+          const ath = Array.isArray(athletes) ? athletes.find(a => a.id === athId) : null;
+          if (!ath) return true;
+          const profile = resolveUserProfileType(ath);
+          return !profile || profile === 'admin' || canProfileViewWorkout(profile, targetWorkout);
+        })
+      : [];
+
+    if (workoutId && Array.isArray(athleteIds) && athleteIds.length > 0 && compatibleAthleteIds.length === 0) {
+      safeLogger.warn('Asignación grupal bloqueada: ningún integrante del grupo es compatible con la visibilidad de esta rutina.');
+      return;
+    }
 
     setWeeklyGroupPlans(prev => {
       const groupWeeks = prev[groupId] || {};
@@ -455,10 +519,10 @@ export function WorkoutProvider({ children }) {
       return next;
     });
 
-    if (Array.isArray(athleteIds) && athleteIds.length > 0) {
+    if (compatibleAthleteIds.length > 0) {
       setWeeklyAthletePlans(prev => {
         const next = { ...prev };
-        athleteIds.forEach(athId => {
+        compatibleAthleteIds.forEach(athId => {
           const athWeeks = next[athId] || {};
           const athTargetWeek = athWeeks[weekKey] || {};
           next[athId] = {
@@ -473,7 +537,7 @@ export function WorkoutProvider({ children }) {
       });
 
       if (isSupabaseConfigured) {
-        athleteIds.forEach(athId => {
+        compatibleAthleteIds.forEach(athId => {
           saveWeeklyPlanInSupabase(athId, weekKey, dayId, workoutId);
         });
       }
@@ -534,7 +598,7 @@ export function WorkoutProvider({ children }) {
   // Replicar la semana actual de un alumno concreto a todo su grupo horario
   const applyAthleteWeekToGroup = (sourceAthleteId, groupId, targetAthleteIds = [], weekKey = selectedWeek) => {
     if (!isCoachAdmin || !sourceAthleteId || !groupId) return;
-    const sourcePlan = weeklyAthletePlans[sourceAthleteId]?.[weekKey] || INITIAL_ATHLETE_PLANS[sourceAthleteId] || {};
+    const sourcePlan = weeklyAthletePlans[sourceAthleteId]?.[weekKey] || (!isSupabaseConfigured ? INITIAL_ATHLETE_PLANS[sourceAthleteId] : null) || {};
 
     setWeeklyGroupPlans(prev => {
       const groupWeeks = prev[groupId] || {};
@@ -584,6 +648,13 @@ export function WorkoutProvider({ children }) {
     if (!isCoachAdmin) {
       safeLogger.warn('Violación de autorización: Solo el Head Coach puede programar la pizarra de Competitors.');
       return;
+    }
+    if (workoutId) {
+      const targetWorkout = workouts.find(w => w.id === workoutId);
+      if (targetWorkout && !isWorkoutVisibleInZone(targetWorkout, 'competitors')) {
+        safeLogger.warn('Asignación bloqueada: solo rutinas competidor o ambos pueden programarse en Competidores.');
+        return;
+      }
     }
     setBoxWeeklySchedule(prev => {
       const targetWeek = prev[weekKey] || {};
@@ -678,9 +749,13 @@ export function WorkoutProvider({ children }) {
     setCustomLogoUrl(dataUrl);
   };
 
-  // Reset to default workouts and plans (en memoria)
+  // Reset to default workouts and plans (exclusivo Head Coach)
   const resetToDefaults = () => {
-    setWorkouts(INITIAL_WORKOUTS);
+    if (!isCoachAdmin) {
+      safeLogger.warn('Violación de autorización: Solo el Head Coach puede restablecer datos por defecto.');
+      return;
+    }
+    setWorkouts(filterWorkoutsByProfile(INITIAL_WORKOUTS, userProfileType));
     setWeeklyAthletePlans({});
     setBoxWeeklySchedule({});
     setPrs(INITIAL_PRS);
@@ -695,13 +770,22 @@ export function WorkoutProvider({ children }) {
 
   // Plan del atleta activo para la semana seleccionada
   const currentAthletePlan = (weeklyAthletePlans[activeAthleteId] && weeklyAthletePlans[activeAthleteId][selectedWeek]) 
-    || INITIAL_ATHLETE_PLANS[activeAthleteId] 
+    || (!isSupabaseConfigured ? INITIAL_ATHLETE_PLANS[activeAthleteId] : null)
     || {};
 
   const assignedWorkoutIdForSelectedDay = currentAthletePlan[selectedDay];
 
-  // Workouts for Traditional Gym
-  const traditionalWorkouts = workouts.filter(w => w.zone === 'traditional');
+  // Rutinas filtradas estrictamente según perfil activo (competidor vs gimnasio vs admin)
+  const visibleWorkouts = useMemo(
+    () => filterWorkoutsByProfile(workouts, userProfileType),
+    [workouts, userProfileType]
+  );
+
+  // Workouts for Traditional Gym ('gimnasio' | 'ambos')
+  const traditionalWorkouts = useMemo(
+    () => visibleWorkouts.filter(w => isWorkoutVisibleInZone(w, 'traditional')),
+    [visibleWorkouts]
+  );
 
   // Filtered workouts in traditional gym based on viewMode
   const filteredTraditionalWorkouts = traditionalWorkouts.filter(w => {
@@ -714,19 +798,23 @@ export function WorkoutProvider({ children }) {
     }
   });
 
-  // Workouts for Competitors zone
-  const competitorWorkouts = workouts.filter(w => w.zone === 'competitors');
+  // Workouts for Competitors zone ('competidor' | 'ambos')
+  const competitorWorkouts = useMemo(
+    () => visibleWorkouts.filter(w => isWorkoutVisibleInZone(w, 'competitors')),
+    [visibleWorkouts]
+  );
 
-  // Competitor workout for the currently selected week and day
+  // Competitor workout for the currently selected week and day (buscado exclusivamente en competitorWorkouts)
   const scheduledCompetitorWorkoutId = boxWeeklySchedule[selectedWeek]?.[selectedDay];
   const competitorDayWorkout = scheduledCompetitorWorkoutId 
-    ? (workouts.find(w => w.id === scheduledCompetitorWorkoutId) || null)
+    ? (competitorWorkouts.find(w => w.id === scheduledCompetitorWorkoutId) || null)
     : (competitorWorkouts.find(w => w.dayId === selectedDay) || null);
 
   return (
     <WorkoutContext.Provider value={{
       activeZone,
       setActiveZone,
+      userProfileType,
       viewMode,
       setViewMode,
       selectedMuscleGroup,
@@ -749,7 +837,7 @@ export function WorkoutProvider({ children }) {
       managingAthleteId,
       setManagingAthleteId,
       activeAthleteId,
-      workouts,
+      workouts: visibleWorkouts,
       traditionalWorkouts,
       filteredTraditionalWorkouts,
       competitorWorkouts,

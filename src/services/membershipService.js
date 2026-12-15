@@ -233,7 +233,7 @@ export const membershipService = {
     }
 
     try {
-      // 1. Buscar suscripción vigente
+      // 1. Buscar suscripción vigente (la renovación automática se gestiona en servidor)
       const { data, error } = await supabase
         .from('athlete_subscriptions')
         .select('*, plans(*)')
@@ -250,49 +250,6 @@ export const membershipService = {
           ...data,
           plan: data.plans
         };
-      }
-
-      // 2. Si no hay suscripción vigente pero hay una con auto_renew activa vencida, renovarla
-      const { data: expiredRenewable } = await supabase
-        .from('athlete_subscriptions')
-        .select('*, plans(*)')
-        .eq('athlete_id', athleteId)
-        .eq('status', 'active')
-        .eq('auto_renew', true)
-        .lt('end_date', today)
-        .order('end_date', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (expiredRenewable && expiredRenewable.plans) {
-        const plan = expiredRenewable.plans;
-        const durationDays = plan.duration_days || 30;
-        const newStart = today;
-        const newEndObj = new Date(newStart);
-        newEndObj.setDate(newEndObj.getDate() + durationDays);
-        const newEnd = newEndObj.toISOString().split('T')[0];
-        const isSessions = plan.billing_type === 'sessions';
-        const newSessions = isSessions ? (plan.session_limit || 12) : null;
-
-        const { data: renewedSub, error: renewErr } = await supabase
-          .from('athlete_subscriptions')
-          .update({
-            start_date: newStart,
-            end_date: newEnd,
-            remaining_sessions: newSessions,
-            total_sessions: newSessions,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', expiredRenewable.id)
-          .select('*, plans(*)')
-          .single();
-
-        if (!renewErr && renewedSub) {
-          return {
-            ...renewedSub,
-            plan: renewedSub.plans
-          };
-        }
       }
 
       return null;
@@ -416,11 +373,13 @@ export const membershipService = {
 
     try {
       // 1. Desactivar suscripciones previas activas del atleta
-      await supabase
+      const { error: cancelErr } = await supabase
         .from('athlete_subscriptions')
         .update({ status: 'cancelled', updated_at: new Date().toISOString() })
         .eq('athlete_id', athleteId)
         .eq('status', 'active');
+
+      if (cancelErr) throw cancelErr;
 
       // 2. Insertar nueva suscripción
       const { data: newSub, error: subError } = await supabase
@@ -432,7 +391,7 @@ export const membershipService = {
       if (subError) throw subError;
 
       // 3. Sincronizar public.athletes (membership, access_zones y subscription_renewal_date)
-      await supabase
+      const { error: athErr } = await supabase
         .from('athletes')
         .update({
           membership: selectedPlan.name,
@@ -441,6 +400,8 @@ export const membershipService = {
           updated_at: new Date().toISOString()
         })
         .eq('id', athleteId);
+
+      if (athErr) throw athErr;
 
       return newSub;
     } catch (err) {
@@ -484,7 +445,7 @@ export const membershipService = {
       };
     }
 
-    // Modo conectado: RPC con bloqueo de fila en PostgreSQL
+    // Modo conectado: RPC con bloqueo de fila en PostgreSQL (fail-closed: nunca bypass en localStorage)
     if (isSupabaseConfigured && supabase) {
       try {
         const { data, error } = await supabase.rpc('consume_membership_session', {
@@ -497,7 +458,12 @@ export const membershipService = {
         if (error) throw error;
         return data;
       } catch (err) {
-        safeLogger.error('[consume_membership_session RPC failed, falling back]:', err);
+        safeLogger.error('[consume_membership_session RPC failed]:', err);
+        return {
+          allowed: false,
+          reason: 'RPC_ERROR',
+          message: formatSafeErrorMessage(err, 'No se pudo validar tu membresía con el servidor.')
+        };
       }
     }
 

@@ -6,6 +6,13 @@ import WeekNavigator from '../shared/WeekNavigator';
 import { getWeekDays, shiftWeekKey } from '../../utils/weekManager';
 import InviteAthleteModal from './InviteAthleteModal';
 import { groupService } from '../../services/groupService';
+import {
+  VISIBILITY_LABELS,
+  resolveWorkoutVisibility,
+  resolveUserProfileType,
+  filterWorkoutsByProfile,
+  filterWorkoutsForGroupAthletes
+} from '../../utils/workoutVisibility';
 
 export default function AthletePlanManager({ onNavigateToRoutine }) {
   const { athletes, loginAsAthlete } = useAuth();
@@ -341,6 +348,9 @@ export default function AthletePlanManager({ onNavigateToRoutine }) {
 
           {weekDays.map(day => {
             const assignedId = currentPlan[day.id];
+            const assignableWorkouts = plannerMode === 'athlete'
+              ? filterWorkoutsByProfile(workouts, resolveUserProfileType(currentAthlete))
+              : filterWorkoutsForGroupAthletes(workouts, currentGroupAthletes);
             const assignedWorkout = workouts.find(w => w.id === assignedId);
 
             return (
@@ -402,11 +412,14 @@ export default function AthletePlanManager({ onNavigateToRoutine }) {
                 }}
               >
                 <option value="">(Descanso / Sin rutina)</option>
-                {workouts.map(w => (
-                  <option key={w.id} value={w.id}>
-                    {w.title} ({w.duration})
-                  </option>
-                ))}
+                {assignableWorkouts.map(w => {
+                  const vis = resolveWorkoutVisibility(w);
+                  return (
+                    <option key={w.id} value={w.id}>
+                      {w.title} ({VISIBILITY_LABELS[vis] || w.duration})
+                    </option>
+                  );
+                })}
               </select>
 
               {/* View / Action */}

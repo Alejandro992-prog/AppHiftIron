@@ -9,5 +9,13 @@
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }],
     "no-undef": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["api/**/*.js", "vite.config.js", "src/**/__tests__/**/*.js"],
+      "env": {
+        "node": true
+      }
+    }
+  ]
 }

@@ -25,6 +25,7 @@ export const COMPETITOR_WORKOUTS = [
   {
     id: 'comp-mon-snatch-engine',
     zone: 'competitors',
+    visibility: 'competidor',
     dayId: 'mon',
     title: 'Snatch Wave & Gymnastic Density',
     category: 'crossfit_competitor',
@@ -104,6 +105,7 @@ export const COMPETITOR_WORKOUTS = [
   {
     id: 'comp-tue-clean-jerk-cycling',
     zone: 'competitors',
+    visibility: 'competidor',
     dayId: 'tue',
     title: 'Clean & Jerk Cycling & HSPU Capacity',
     category: 'crossfit_competitor',
@@ -171,6 +173,7 @@ export const COMPETITOR_WORKOUTS = [
   {
     id: 'comp-wed-squat-engine',
     zone: 'competitors',
+    visibility: 'competidor',
     dayId: 'wed',
     title: 'Heavy Front Squat & Midline Stamina',
     category: 'crossfit_competitor',
@@ -222,6 +225,7 @@ export const COMPETITOR_WORKOUTS = [
   {
     id: 'comp-thu-active-recovery',
     zone: 'competitors',
+    visibility: 'competidor',
     dayId: 'thu',
     title: 'Aerobic Flush, Erg Flow & Thoracic Reset',
     category: 'crossfit_competitor',
@@ -256,6 +260,7 @@ export const COMPETITOR_WORKOUTS = [
   {
     id: 'comp-fri-deadlift-benchmark',
     zone: 'competitors',
+    visibility: 'competidor',
     dayId: 'fri',
     title: 'Deadlift Wave & Benchmark "IRON CLASH"',
     category: 'crossfit_competitor',
@@ -308,6 +313,7 @@ export const COMPETITOR_WORKOUTS = [
   {
     id: 'comp-sat-team-strongman',
     zone: 'competitors',
+    visibility: 'competidor',
     dayId: 'sat',
     title: 'Saturday Team Showdown & Strongman Grinder',
     category: 'crossfit_competitor',
@@ -353,6 +359,7 @@ export const TRADITIONAL_WORKOUTS = [
   {
     id: 'gym-chest-triceps-1',
     zone: 'traditional',
+    visibility: 'gimnasio',
     dayId: 'mon',
     muscleGroup: 'chest_triceps',
     title: 'Pecho y Tríceps - Empuje & Cargas Pesadas',
@@ -407,6 +414,7 @@ export const TRADITIONAL_WORKOUTS = [
   {
     id: 'gym-back-shoulders-1',
     zone: 'traditional',
+    visibility: 'gimnasio',
     dayId: 'tue',
     muscleGroup: 'back_shoulders',
     title: 'Espalda y Hombros - V-Taper & Densidad',
@@ -461,6 +469,7 @@ export const TRADITIONAL_WORKOUTS = [
   {
     id: 'gym-legs-glutes-1',
     zone: 'traditional',
+    visibility: 'gimnasio',
     dayId: 'wed',
     muscleGroup: 'legs_glutes',
     title: 'Pierna y Glúteo - Fuerza de Tren Inferior',
@@ -516,6 +525,7 @@ export const TRADITIONAL_WORKOUTS = [
   {
     id: 'gym-biceps-triceps-1',
     zone: 'traditional',
+    visibility: 'gimnasio',
     dayId: 'fri',
     muscleGroup: 'biceps_triceps',
     title: 'Bíceps y Tríceps - Arm Day Superseries',
@@ -570,6 +580,7 @@ export const TRADITIONAL_WORKOUTS = [
   {
     id: 'gym-full-body-1',
     zone: 'traditional',
+    visibility: 'gimnasio',
     dayId: 'sat',
     muscleGroup: 'full_body',
     title: 'Full Body - Fuerza & Rendimiento Total',
@@ -626,6 +637,7 @@ export const TRADITIONAL_WORKOUTS = [
   {
     id: 'mob-recovery-1',
     zone: 'traditional',
+    visibility: 'gimnasio',
     dayId: 'sun',
     muscleGroup: 'core_mobility',
     title: 'Recuperación Activa, Core & Movilidad',

@@ -19,7 +19,7 @@ import PerformanceModal from '../../components/shared/PerformanceModal';
 import ProtectedZoneGate from '../../components/shared/ProtectedZoneGate';
 
 export default function TraditionalGymView() {
-  const { isAdmin, isImpersonatingAthlete, canAccessZone } = useAuth();
+  const { currentUser, isAdmin, isImpersonatingAthlete, canAccessZone } = useAuth();
   const canReturnToHub = isAdmin && !isImpersonatingAthlete;
   const { 
     setActiveZone, 
@@ -63,6 +63,7 @@ export default function TraditionalGymView() {
   const todayId = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getDay()] || 'mon';
   const todaysWorkoutId = currentPlan[todayId];
   const todaysWorkout = traditionalWorkouts.find(w => w.id === todaysWorkoutId) || traditionalWorkouts[0];
+  const todaysSections = Array.isArray(todaysWorkout?.sections) ? todaysWorkout.sections : [];
 
   // Workout for selected day in calendar
   const selectedDayWorkoutId = currentPlan[selectedDay];
@@ -249,10 +250,10 @@ export default function TraditionalGymView() {
               {/* Sections list */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>
-                  Grupos de Ejercicios Hoy ({todaysWorkout.sections.length})
+                  Grupos de Ejercicios Hoy ({todaysSections.length})
                 </span>
 
-                {todaysWorkout.sections.map((sec, idx) => (
+                {todaysSections.map((sec, idx) => (
                   <div
                     key={idx}
                     style={{
@@ -286,7 +287,7 @@ export default function TraditionalGymView() {
                     </div>
 
                     <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      {sec.exercises.length} ejercicios
+                      {Array.isArray(sec?.exercises) ? sec.exercises.length : 0} ejercicios
                     </span>
                   </div>
                 ))}

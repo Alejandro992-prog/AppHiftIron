@@ -21,7 +21,6 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
   const { currentUser, canAccessZone, isAdmin } = useAuth();
   const { 
     setActiveZone, 
-    workouts,
     competitorWorkouts, 
     competitorDayWorkout, 
     selectedWeek,
@@ -81,7 +80,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
   ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].forEach(d => {
     const scheduledId = boxWeeklySchedule[selectedWeek]?.[d];
     if (scheduledId) {
-      competitorWorkoutMap[d] = workouts.find(w => w.id === scheduledId) || null;
+      competitorWorkoutMap[d] = competitorWorkouts.find(w => w.id === scheduledId) || null;
     } else {
       competitorWorkoutMap[d] = competitorWorkouts.find(w => w.dayId === d) || null;
     }
@@ -90,6 +89,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
   // Today's workout (determined by today's day)
   const todayId = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getDay()] || 'mon';
   const todaysWorkout = competitorWorkouts.find(w => w.dayId === todayId) || competitorDayWorkout || competitorWorkouts[0];
+  const todaysSections = Array.isArray(todaysWorkout?.sections) ? todaysWorkout.sections : [];
 
   const handleOpenPerformanceModal = (exerciseName = '') => {
     setSelectedExerciseForModal(exerciseName);
@@ -279,10 +279,10 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
               {/* Sections list */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>
-                  Bloques a Realizar ({todaysWorkout.sections.length})
+                  Bloques a Realizar ({todaysSections.length})
                 </span>
 
-                {todaysWorkout.sections.map((sec, idx) => (
+                {todaysSections.map((sec, idx) => (
                   <div
                     key={idx}
                     onClick={() => setActiveWorkoutDetail({ ...todaysWorkout, initialSectionIndex: idx })}
@@ -323,7 +323,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                        {sec.exercises.length} ejercicios
+                        {Array.isArray(sec?.exercises) ? sec.exercises.length : 0} ejercicios
                       </span>
                       <ChevronRight size={14} color="var(--brand-purple)" />
                     </div>
@@ -396,12 +396,12 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
             workoutMap={competitorWorkoutMap}
             title="Calendario Semanal Competidores"
             showWeekNavigator={true}
-            showCopyButton={currentUser?.role === 'admin' || currentUser?.role === 'coach'}
+            showCopyButton={isCoachOrAdmin}
             onCopyWeekToNext={() => copyBoxWeekPlan(selectedWeek, shiftWeekKey(selectedWeek, 1))}
           />
 
           {/* Coach Quick WOD Override for this day & week */}
-          {(currentUser?.role === 'admin' || currentUser?.role === 'coach') && (
+          {isCoachOrAdmin && (
             <div style={{
               background: 'var(--bg-secondary)',
               borderRadius: 'var(--radius-md)',
@@ -414,7 +414,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
               flexWrap: 'wrap'
             }}>
               <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--brand-pink)', textTransform: 'uppercase' }}>
-                Coach: Cambiar WOD para {selectedDay.toUpperCase()} ({selectedWeek})
+                Coach: Cambiar WOD para {(selectedDay || '').toUpperCase()} ({selectedWeek})
               </span>
               <select
                 value={boxWeeklySchedule[selectedWeek]?.[selectedDay] || ''}
@@ -433,7 +433,7 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
                 }}
               >
                 <option value="">(WOD por defecto del sistema)</option>
-                {workouts.filter(w => w.zone === 'competitors').map(w => (
+                {competitorWorkouts.map(w => (
                   <option key={w.id} value={w.id}>
                     {w.title} ({w.duration})
                   </option>

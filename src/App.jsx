@@ -18,6 +18,7 @@ import InstagramStoryModal from './components/social/InstagramStoryModal';
 import ReadinessCheckinModal from './components/readiness/ReadinessCheckinModal';
 import PrivacyAndDataModal from './components/privacy/PrivacyAndDataModal';
 import BrandLogo from './components/common/BrandLogo';
+import ErrorBoundary from './components/common/ErrorBoundary';
 import InstallAppCard from './components/common/InstallAppCard';
 import CompetitorOnboardingGate from './components/auth/CompetitorOnboardingGate';
 import GymPaymentPlaceholderGate from './components/auth/GymPaymentPlaceholderGate';
@@ -606,7 +607,9 @@ export default function App() {
   return (
     <AuthProvider>
       <WorkoutProvider>
-        <MainApp />
+        <ErrorBoundary>
+          <MainApp />
+        </ErrorBoundary>
       </WorkoutProvider>
     </AuthProvider>
   );

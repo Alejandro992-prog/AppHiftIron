@@ -10,7 +10,9 @@ import {
   formatWeekRange, 
   shiftWeekKey, 
   isCurrentWeek, 
-  getWeekKey 
+  getWeekKey,
+  normalizeWeekKey,
+  parseLocalDateString
 } from '../../utils/weekManager';
 
 export default function WeekNavigator({
@@ -21,20 +23,23 @@ export default function WeekNavigator({
   compact = false
 }) {
   const dateInputRef = useRef(null);
-  const isCurrent = isCurrentWeek(selectedWeek);
+  const safeWeek = normalizeWeekKey(selectedWeek);
+  const isCurrent = isCurrentWeek(safeWeek);
 
-  // Calcular la diferencia de semanas respecto a la actual
+  // Calcular la diferencia de semanas respecto a la actual usando fechas locales válidas
   const currentWeekKey = getWeekKey(new Date());
-  const diffWeeks = Math.round(
-    (new Date(selectedWeek).getTime() - new Date(currentWeekKey).getTime()) / (7 * 24 * 60 * 60 * 1000)
-  );
+  const safeWeekDate = parseLocalDateString(safeWeek);
+  const currentWeekDate = parseLocalDateString(currentWeekKey);
+  const diffWeeks = (safeWeekDate && currentWeekDate)
+    ? Math.round((safeWeekDate.getTime() - currentWeekDate.getTime()) / (7 * 24 * 60 * 60 * 1000))
+    : 0;
 
   const handlePrev = () => {
-    onSelectWeek(shiftWeekKey(selectedWeek, -1));
+    onSelectWeek(shiftWeekKey(safeWeek, -1));
   };
 
   const handleNext = () => {
-    onSelectWeek(shiftWeekKey(selectedWeek, 1));
+    onSelectWeek(shiftWeekKey(safeWeek, 1));
   };
 
   const handleResetToCurrent = () => {
@@ -42,8 +47,9 @@ export default function WeekNavigator({
   };
 
   const handleDateChange = (e) => {
-    if (e.target.value) {
-      onSelectWeek(getWeekKey(new Date(e.target.value)));
+    const parsed = parseLocalDateString(e.target.value);
+    if (parsed) {
+      onSelectWeek(getWeekKey(parsed));
     }
   };
 
@@ -93,7 +99,17 @@ export default function WeekNavigator({
           gap: '3px',
           cursor: 'pointer'
         }}
-        onClick={() => dateInputRef.current?.showPicker ? dateInputRef.current.showPicker() : dateInputRef.current?.click()}
+        onClick={() => {
+          try {
+            if (typeof dateInputRef.current?.showPicker === 'function') {
+              dateInputRef.current.showPicker();
+            } else {
+              dateInputRef.current?.click();
+            }
+          } catch {
+            dateInputRef.current?.click();
+          }
+        }}
         title="Haz clic para elegir cualquier fecha en el calendario"
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -104,7 +120,7 @@ export default function WeekNavigator({
               color: 'var(--text-primary)',
               letterSpacing: '0.02em'
             }}>
-              {formatWeekRange(selectedWeek)}
+              {formatWeekRange(safeWeek)}
             </span>
           </div>
 

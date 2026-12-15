@@ -1,4 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+vi.mock('../../lib/supabase', () => ({
+  supabase: null,
+  isSupabaseConfigured: false
+}));
+
 import {
   validateAthletePayload,
   validateWorkoutPayload,
@@ -54,6 +60,8 @@ describe('Feature 2: Dual-View Workout Programming (Classic vs Structured)', () 
   it('validates a classic workout with free-text content and timer settings', () => {
     const classicWorkout = {
       id: 'wod_test_classic_1',
+      visibility: 'competidor',
+      zone: 'competitors',
       title: 'WOD Murph Tribute',
       category: 'crossfit_competitor',
       type: 'CROSSFIT COMPETITORS',
@@ -77,6 +85,8 @@ describe('Feature 2: Dual-View Workout Programming (Classic vs Structured)', () 
   it('validates a structured workout with sections and exercises', () => {
     const structuredWorkout = {
       id: 'wod_test_structured_1',
+      visibility: 'gimnasio',
+      zone: 'traditional',
       title: 'Back Squat & Metcon',
       category: 'gym',
       type: 'GIMNASIO / MUSCULACIÓN',
@@ -137,7 +147,7 @@ describe('Feature 3: Group Management Module', () => {
 
   it('assigns and removes athletes from groups in groupService local fallback', async () => {
     const group = await groupService.createGroup({ name: 'CrossFit Morning', color: '#38bdf8' });
-    const athlete = { id: 'ath-test-1', name: 'Laura', email: 'laura@test.com' };
+    const athlete = { id: '123e4567-e89b-12d3-a456-426614174099', name: 'Laura', email: 'laura@test.com' };
     localStorageMock.setItem('athletes', JSON.stringify([athlete]));
 
     await groupService.assignAthleteToGroup(athlete.id, group.id);

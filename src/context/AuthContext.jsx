@@ -153,13 +153,11 @@ export function AuthProvider({ children }) {
     }
   }, [currentUser?.id]);
 
-  // Helper para normalizar el usuario según su rol estricto verificado
+  // Helper para normalizar el usuario según su rol estricto verificado en app_metadata o public.athletes
   const buildUserObject = (sessionUser, profile) => {
-    const isSuperAdminEmail =
-      (sessionUser?.email || profile?.email || '').trim().toLowerCase() === 'jx.pedrosa@gmail.com';
+    const isSuperAdminFlag = Boolean(sessionUser?.app_metadata?.is_superadmin);
 
     const isStrictAdmin = Boolean(
-      isSuperAdminEmail ||
       profile?.role === 'admin' ||
       sessionUser?.app_metadata?.role === 'admin'
     );
@@ -168,10 +166,8 @@ export function AuthProvider({ children }) {
       return {
         ...profile,
         role: isStrictAdmin ? 'admin' : (profile.role || 'athlete'),
-        isSuperAdmin: isSuperAdminEmail,
-        membership: isSuperAdminEmail
-          ? 'Superadministrador & Head Coach'
-          : (profile.membership || (isStrictAdmin ? 'Head Coach & Administrador' : 'Atleta Hift Box')),
+        isSuperAdmin: isSuperAdminFlag,
+        membership: profile.membership || (isStrictAdmin ? 'Head Coach & Administrador' : 'Atleta Hift Box'),
         accessZones: isStrictAdmin
           ? ['competitors', 'traditional']
           : (Array.isArray(profile.accessZones) ? profile.accessZones : ['traditional']),
@@ -193,17 +189,15 @@ export function AuthProvider({ children }) {
     return {
       id: sessionUser.id,
       email: sessionUser.email,
-      name: isSuperAdminEmail
-        ? 'J. Pedrosa (Superadmin)'
-        : (sessionUser.user_metadata?.name || sessionUser.email.split('@')[0]),
+      name: sessionUser.user_metadata?.name || sessionUser.email.split('@')[0],
       role: isStrictAdmin ? 'admin' : 'athlete',
-      isSuperAdmin: isSuperAdminEmail,
-      membership: isSuperAdminEmail
-        ? 'Superadministrador & Head Coach'
-        : (isStrictAdmin ? 'Head Coach & Administrador' : (sessionUser.app_metadata?.membership || 'Atleta Hift Box')),
+      isSuperAdmin: isSuperAdminFlag,
+      membership: isStrictAdmin
+        ? (sessionUser.app_metadata?.membership || 'Head Coach & Administrador')
+        : (sessionUser.app_metadata?.membership || 'Atleta Hift Box'),
       accessZones: isStrictAdmin ? ['competitors', 'traditional'] : verifiedZones,
-      avatar: isSuperAdminEmail ? 'JP' : (isStrictAdmin ? 'HC' : (sessionUser.user_metadata?.avatar || 'A')),
-      focus: isSuperAdminEmail ? 'Gestión Global del Box' : (sessionUser.user_metadata?.focus || ''),
+      avatar: isStrictAdmin ? 'HC' : (sessionUser.user_metadata?.avatar || 'A'),
+      focus: sessionUser.user_metadata?.focus || '',
       onboardingCompleted: isStrictAdmin ? true : (isCompetitorFallback ? false : true),
       billingStatus: isStrictAdmin ? 'active' : (isCompetitorFallback ? 'active' : 'trial'),
       trialStartedAt: null,

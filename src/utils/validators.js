@@ -12,6 +12,7 @@ import {
   SubscriptionPayloadSchema,
   GroupPayloadSchema
 } from './schemas';
+import { deriveZoneFromVisibility } from './workoutVisibility';
 
 export const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -41,15 +42,12 @@ export function sanitizeText(input, maxLength = 255) {
  */
 export function generateSecureTemporaryPassword(length = 16) {
   const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%&*';
-  const array = new Uint8Array(length);
-  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
-    window.crypto.getRandomValues(array);
-  } else {
-    // Fallback seguro en entornos sin window (Node / SSR)
-    for (let i = 0; i < length; i++) {
-      array[i] = Math.floor(Math.random() * 256);
-    }
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') {
+    throw new Error('Generador criptográfico CSPRNG no disponible en este entorno.');
   }
+  const array = new Uint8Array(length);
+  cryptoApi.getRandomValues(array);
 
   let password = '';
   for (let i = 0; i < length; i++) {
@@ -322,9 +320,23 @@ export function validateWorkoutPayload(workout) {
     };
   });
 
+  const cleanVisibility = typeof workout.visibility === 'string'
+    ? workout.visibility.trim()
+    : workout.visibility;
+
+  const hasExplicitZone =
+    workout.zone !== undefined &&
+    workout.zone !== null &&
+    String(workout.zone).trim() !== '';
+
+  const resolvedZone = hasExplicitZone
+    ? String(workout.zone).trim()
+    : (deriveZoneFromVisibility(cleanVisibility) ?? 'traditional');
+
   const raw = {
     id: workout.id ? sanitizeText(workout.id, 80) : generateSecureId('wod'),
-    zone: ['traditional', 'competitors'].includes(workout.zone) ? workout.zone : 'traditional',
+    visibility: cleanVisibility,
+    zone: resolvedZone,
     day_id: workout.dayId || workout.day_id || null,
     muscle_group: workout.muscleGroup || workout.muscle_group || null,
     title: workout.title,
@@ -445,7 +457,7 @@ export function validateGroupPayload(group) {
   }
 
   const raw = {
-    id: group.id ? sanitizeText(group.id, 80) : generateSecureId('grp'),
+    id: group.id ? sanitizeText(group.id, 80) : generateSecureId(),
     name: group.name,
     description: group.description || '',
     color: group.color || '#ff2d78',
