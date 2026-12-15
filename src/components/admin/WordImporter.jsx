@@ -23,6 +23,7 @@ import { parseWorkoutFromEncodedImages, buildBlockTimerLabel } from '../../utils
 import { DAYS_OF_WEEK, SAMPLE_WORD_TEXT } from '../../data/initialWorkouts';
 import { useWorkouts } from '../../context/WorkoutContext';
 import { generateSecureId, safeLogger, validateWorkoutPayload } from '../../utils/validators';
+import { clampInt } from '../../utils/timerLogic';
 import {
   WORKOUT_VISIBILITY_OPTIONS,
   VISIBILITY_LABELS,
@@ -180,6 +181,7 @@ function BlockTimerEditor({ groupTimer, onUpdate }) {
           { id: 'emom', label: 'EMOM' },
           { id: 'fortime', label: 'FOR TIME' },
           { id: 'tabata', label: 'TABATA' },
+          { id: 'onoff', label: 'ON / OFF' },
           { id: 'interval', label: 'Cada X seg' },
           { id: 'rest', label: 'Descanso' },
           { id: 'none', label: 'Sin crono' }
@@ -272,6 +274,75 @@ function BlockTimerEditor({ groupTimer, onUpdate }) {
               onChange={(e) => onUpdate({ rounds: Math.max(1, Number(e.target.value) || 4) })}
               style={{ width: '48px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
             />
+          </div>
+        </div>
+      )}
+
+      {mode === 'onoff' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '11px', fontWeight: '700', color: '#475569' }}>Presets:</span>
+            {[
+              { label: '30s / 30s', w: 30, r: 30, rnd: 6 },
+              { label: '40s / 20s', w: 40, r: 20, rnd: 6 },
+              { label: '1m / 1m', w: 60, r: 60, rnd: 5 },
+              { label: '2m / 1m', w: 120, r: 60, rnd: 4 }
+            ].map((p, idx) => {
+              const isAct = (gt.workSeconds ?? 40) === p.w && (gt.restSeconds ?? 20) === p.r;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => onUpdate({ workSeconds: p.w, restSeconds: p.r, rounds: p.rnd })}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: '999px',
+                    border: isAct ? `1.5px solid ${LILAC_PRIMARY}` : '1px solid #e2e8f0',
+                    background: isAct ? LILAC_SOFT : '#ffffff',
+                    color: isAct ? LILAC_PRIMARY : '#475569',
+                    fontSize: '11px',
+                    fontWeight: '800'
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: '800', color: '#059669' }}>
+              <span>ON (s):</span>
+              <input
+                type="number"
+                min="5"
+                max="3600"
+                value={gt.workSeconds ?? 40}
+                onChange={(e) => onUpdate({ workSeconds: clampInt(e.target.value, 5, 3600, 40) })}
+                style={{ width: '58px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+              />
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: '800', color: '#d97706' }}>
+              <span>OFF (s):</span>
+              <input
+                type="number"
+                min="0"
+                max="3600"
+                value={gt.restSeconds ?? 20}
+                onChange={(e) => onUpdate({ restSeconds: clampInt(e.target.value, 0, 3600, 20) })}
+                style={{ width: '58px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+              />
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: '800', color: '#475569' }}>
+              <span>Rondas:</span>
+              <input
+                type="number"
+                min="1"
+                max="99"
+                value={gt.rounds ?? 6}
+                onChange={(e) => onUpdate({ rounds: clampInt(e.target.value, 1, 99, 6) })}
+                style={{ width: '50px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+              />
+            </label>
           </div>
         </div>
       )}

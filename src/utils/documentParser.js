@@ -1,6 +1,7 @@
 import mammoth from 'mammoth';
 import { extractTextFromPdf } from './pdfParser.js';
 import { generateSecureId, sanitizeText } from './validators.js';
+import { formatOnOffSummary } from './timerLogic.js';
 
 /**
  * Extrae texto de un archivo .docx usando Mammoth
@@ -96,6 +97,9 @@ function buildIronTimerLabel(gt) {
   if (t === 'emom') return `EMOM • ${gt.minutes || 12} min (cada ${gt.emomIntervalMinutes || 1}')`;
   if (t === 'tabata') {
     return `TABATA • ${gt.rounds || 8}×(${gt.tabataWorkSeconds || 20}s/${gt.tabataRestSeconds || 10}s)`;
+  }
+  if (t === 'onoff') {
+    return formatOnOffSummary(gt.workSeconds ?? 40, gt.restSeconds ?? 20, gt.rounds ?? 6);
   }
   if (t === 'interval') {
     const sec = gt.seconds || 90;

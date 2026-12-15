@@ -4,6 +4,7 @@ import { X, Plus, Trash2, Dumbbell, Flame, Check, Timer, FileText, ListOrdered, 
 import { useWorkouts } from '../../context/WorkoutContext';
 import { DAYS_OF_WEEK, MUSCLE_GROUPS } from '../../data/initialWorkouts';
 import { generateSecureId } from '../../utils/validators';
+import { clampInt, formatOnOffSummary } from '../../utils/timerLogic';
 import {
   WORKOUT_VISIBILITY_OPTIONS,
   resolveWorkoutVisibility,
@@ -61,11 +62,13 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
 
   // Configuración de Cronómetro para la Vista Clásica
   const [isTimerEnabled, setIsTimerEnabled] = useState(true);
-  const [timerType, setTimerType] = useState('fortime'); // 'amrap' | 'fortime' | 'emom' | 'tabata'
+  const [timerType, setTimerType] = useState('fortime'); // 'amrap' | 'fortime' | 'emom' | 'tabata' | 'onoff'
   const [timerMinutes, setTimerMinutes] = useState(20);
   const [timerRounds, setTimerRounds] = useState(4);
   const [tabataWorkSeconds, setTabataWorkSeconds] = useState(20);
   const [tabataRestSeconds, setTabataRestSeconds] = useState(10);
+  const [onOffWorkSeconds, setOnOffWorkSeconds] = useState(40);
+  const [onOffRestSeconds, setOnOffRestSeconds] = useState(20);
   const [emomIntervalMinutes, setEmomIntervalMinutes] = useState(1);
 
   // Structured blocks (Vista Actual)
@@ -96,6 +99,8 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
       setTimerRounds(ts.rounds ?? 4);
       setTabataWorkSeconds(ts.tabataWorkSeconds ?? 20);
       setTabataRestSeconds(ts.tabataRestSeconds ?? 10);
+      setOnOffWorkSeconds(ts.workSeconds ?? 40);
+      setOnOffRestSeconds(ts.restSeconds ?? 20);
       setEmomIntervalMinutes(ts.emomIntervalMinutes ?? 1);
 
       if (Array.isArray(routineToEdit.sections) && routineToEdit.sections.length > 0) {
@@ -130,6 +135,8 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
       setTimerRounds(4);
       setTabataWorkSeconds(20);
       setTabataRestSeconds(10);
+      setOnOffWorkSeconds(40);
+      setOnOffRestSeconds(20);
       setEmomIntervalMinutes(1);
       setSections(DEFAULT_SECTIONS);
     }
@@ -211,6 +218,7 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
     if (t === 'amrap') return `AMRAP • ${gt.minutes || 12} min`;
     if (t === 'emom') return `EMOM • ${gt.minutes || 12} min (cada ${gt.emomIntervalMinutes || 1}')`;
     if (t === 'tabata') return `TABATA • ${gt.rounds || 8}×(${gt.tabataWorkSeconds || 20}s/${gt.tabataRestSeconds || 10}s)`;
+    if (t === 'onoff') return formatOnOffSummary(gt.workSeconds ?? 40, gt.restSeconds ?? 20, gt.rounds ?? 6);
     const sec = gt?.seconds || 60;
     return `Descanso entre series (${sec}s)`;
   };
@@ -223,10 +231,12 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
         type: 'rest',
         seconds: 60,
         minutes: 15,
-        rounds: 8,
+        rounds: patch?.type === 'onoff' && !sec.groupTimer?.rounds ? 6 : 8,
         emomIntervalMinutes: 1,
         tabataWorkSeconds: 20,
         tabataRestSeconds: 10,
+        workSeconds: 40,
+        restSeconds: 20,
         ...(sec.groupTimer || {})
       };
       const merged = { ...base, ...patch };
@@ -275,6 +285,8 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
         rounds: Number(timerRounds) || 1,
         tabataWorkSeconds: Number(tabataWorkSeconds) || 20,
         tabataRestSeconds: Number(tabataRestSeconds) || 10,
+        workSeconds: clampInt(onOffWorkSeconds, 5, 3600, 40),
+        restSeconds: clampInt(onOffRestSeconds, 0, 3600, 20),
         emomIntervalMinutes: Number(emomIntervalMinutes) || 1
       } : { enabled: false },
       sections: viewMode === 'structured' ? sections.map(s => ({
@@ -663,18 +675,21 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
                   ? `🔥 AMRAP • ${timerMinutes} min`
                   : timerType === 'emom'
                   ? `⚡ EMOM • ${timerMinutes} min (cada ${emomIntervalMinutes}')`
+                  : timerType === 'onoff'
+                  ? `🔄 ${formatOnOffSummary(onOffWorkSeconds, onOffRestSeconds, timerRounds)}`
                   : `🔄 TABATA • ${timerRounds} rondas (${tabataWorkSeconds}s / ${tabataRestSeconds}s)`}
               </span>
             </div>
 
-            {/* 5 Botones Directos de Modalidad */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
+            {/* 6 Botones Directos de Modalidad */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '5px' }}>
               {[
                 { id: 'none', label: 'Sin Crono' },
                 { id: 'fortime', label: 'FOR TIME' },
                 { id: 'amrap', label: 'AMRAP' },
                 { id: 'emom', label: 'EMOM' },
-                { id: 'tabata', label: 'TABATA' }
+                { id: 'tabata', label: 'TABATA' },
+                { id: 'onoff', label: 'ON / OFF' }
               ].map(mode => {
                 const isSelected = mode.id === 'none' ? !isTimerEnabled : (isTimerEnabled && timerType === mode.id);
                 return (
@@ -691,16 +706,18 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
                           setTimerRounds(8);
                           setTabataWorkSeconds(20);
                           setTabataRestSeconds(10);
+                        } else if (mode.id === 'onoff' && Number(timerRounds) < 1) {
+                          setTimerRounds(6);
                         }
                       }
                     }}
                     style={{
-                      padding: '8px 4px',
+                      padding: '8px 2px',
                       borderRadius: '8px',
                       border: isSelected ? '2px solid #0284c7' : '1px solid var(--border-subtle)',
                       background: isSelected ? '#0284c7' : '#ffffff',
                       color: isSelected ? '#ffffff' : 'var(--text-secondary)',
-                      fontSize: '11px',
+                      fontSize: '10px',
                       fontWeight: '800',
                       cursor: 'pointer',
                       transition: 'all 0.15s ease'
@@ -893,6 +910,83 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
                 </div>
               </div>
             )}
+
+            {isTimerEnabled && timerType === 'onoff' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '2px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)' }}>Presets:</span>
+                  {[
+                    { label: '30s / 30s', w: 30, r: 30, rnd: 6 },
+                    { label: '40s / 20s', w: 40, r: 20, rnd: 6 },
+                    { label: '1m / 1m', w: 60, r: 60, rnd: 5 },
+                    { label: '2m / 1m', w: 120, r: 60, rnd: 4 }
+                  ].map((preset, idx) => {
+                    const isMatch =
+                      Number(onOffWorkSeconds) === preset.w &&
+                      Number(onOffRestSeconds) === preset.r;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setOnOffWorkSeconds(preset.w);
+                          setOnOffRestSeconds(preset.r);
+                          setTimerRounds(preset.rnd);
+                        }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          border: isMatch ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
+                          background: isMatch ? 'rgba(2, 132, 199, 0.14)' : '#ffffff',
+                          color: isMatch ? '#0284c7' : 'var(--text-secondary)',
+                          fontSize: '11px',
+                          fontWeight: '800',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: '800', color: '#059669' }}>
+                    <span>Tiempo ON (seg):</span>
+                    <input
+                      type="number"
+                      min="5"
+                      max="3600"
+                      value={onOffWorkSeconds}
+                      onChange={(e) => setOnOffWorkSeconds(clampInt(e.target.value, 5, 3600, 40))}
+                      style={{ width: '62px', background: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '4px 6px', fontSize: '12px', fontWeight: '800', textAlign: 'center' }}
+                    />
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: '800', color: '#d97706' }}>
+                    <span>Tiempo OFF (seg):</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="3600"
+                      value={onOffRestSeconds}
+                      onChange={(e) => setOnOffRestSeconds(clampInt(e.target.value, 0, 3600, 20))}
+                      style={{ width: '62px', background: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '4px 6px', fontSize: '12px', fontWeight: '800', textAlign: 'center' }}
+                    />
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: '800', color: 'var(--text-secondary)' }}>
+                    <span>Rondas:</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="99"
+                      value={timerRounds}
+                      onChange={(e) => setTimerRounds(clampInt(e.target.value, 1, 99, 6))}
+                      style={{ width: '52px', background: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '4px 6px', fontSize: '12px', fontWeight: '800', textAlign: 'center' }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
           )}
 
@@ -1010,15 +1104,16 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
                     </span>
                   </div>
 
-                  {/* 6 Botones Directos para elegir qué tipo de crono lleva ESTE bloque */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '4px' }}>
+                  {/* 7 Botones Directos para elegir qué tipo de crono lleva ESTE bloque */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '4px' }}>
                     {[
                       { id: 'none', label: 'Sin Crono' },
                       { id: 'rest', label: 'Descanso' },
                       { id: 'fortime', label: 'FOR TIME' },
                       { id: 'amrap', label: 'AMRAP' },
                       { id: 'emom', label: 'EMOM' },
-                      { id: 'tabata', label: 'TABATA' }
+                      { id: 'tabata', label: 'TABATA' },
+                      { id: 'onoff', label: 'ON / OFF' }
                     ].map(mOpt => {
                       const isSel = blockMode === mOpt.id;
                       return (
@@ -1257,6 +1352,77 @@ export default function CreateRoutineModal({ isOpen, onClose, defaultZone = 'tra
                           </button>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {blockMode === 'onoff' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '10.5px', fontWeight: '700', color: 'var(--text-secondary)' }}>Presets:</span>
+                        {[
+                          { label: '30s/30s', w: 30, r: 30, rnd: 6 },
+                          { label: '40s/20s', w: 40, r: 20, rnd: 6 },
+                          { label: '1m/1m', w: 60, r: 60, rnd: 5 },
+                          { label: '2m/1m', w: 120, r: 60, rnd: 4 }
+                        ].map((p, idx) => {
+                          const isMatch = (gt.workSeconds ?? 40) === p.w && (gt.restSeconds ?? 20) === p.r;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => handleUpdateBlockTimer(sIdx, { workSeconds: p.w, restSeconds: p.r, rounds: p.rnd })}
+                              style={{
+                                padding: '3px 8px',
+                                borderRadius: '999px',
+                                border: isMatch ? '1.5px solid #0284c7' : '1px solid var(--border-subtle)',
+                                background: isMatch ? 'rgba(2, 132, 199, 0.14)' : 'var(--bg-secondary)',
+                                color: isMatch ? '#0284c7' : 'var(--text-secondary)',
+                                fontSize: '10.5px',
+                                fontWeight: '800',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', fontWeight: '800', color: '#059669' }}>
+                          <span>ON (s):</span>
+                          <input
+                            type="number"
+                            min="5"
+                            max="3600"
+                            value={gt.workSeconds ?? 40}
+                            onChange={(e) => handleUpdateBlockTimer(sIdx, { workSeconds: clampInt(e.target.value, 5, 3600, 40) })}
+                            style={{ width: '56px', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '3px 5px', fontSize: '11px', fontWeight: '800', textAlign: 'center' }}
+                          />
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', fontWeight: '800', color: '#d97706' }}>
+                          <span>OFF (s):</span>
+                          <input
+                            type="number"
+                            min="0"
+                            max="3600"
+                            value={gt.restSeconds ?? 20}
+                            onChange={(e) => handleUpdateBlockTimer(sIdx, { restSeconds: clampInt(e.target.value, 0, 3600, 20) })}
+                            style={{ width: '56px', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '3px 5px', fontSize: '11px', fontWeight: '800', textAlign: 'center' }}
+                          />
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10.5px', fontWeight: '800', color: 'var(--text-secondary)' }}>
+                          <span>Rondas:</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="99"
+                            value={gt.rounds ?? 6}
+                            onChange={(e) => handleUpdateBlockTimer(sIdx, { rounds: clampInt(e.target.value, 1, 99, 6) })}
+                            style={{ width: '48px', background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '3px 5px', fontSize: '11px', fontWeight: '800', textAlign: 'center' }}
+                          />
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>

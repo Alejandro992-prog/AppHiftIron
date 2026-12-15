@@ -21,6 +21,7 @@ import BoxTimer from '../timer/BoxTimer';
 import InlineBlockTimer from '../timer/InlineBlockTimer';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkouts } from '../../context/WorkoutContext';
+import { formatShortDuration } from '../../utils/timerLogic';
 import CompetitorReadinessGate from '../competitors/CompetitorReadinessGate';
 import CompetitorAdaptationCard from '../competitors/CompetitorAdaptationCard';
 import { getExerciseAdaptation } from '../../utils/recoveryScore';
@@ -1020,6 +1021,8 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
               ? `EMOM ${sec.groupTimer?.minutes || 12}'`
               : bType === 'tabata'
               ? 'TABATA'
+              : bType === 'onoff'
+              ? `ON/OFF ${formatShortDuration(sec.groupTimer?.workSeconds || 40)}/${formatShortDuration(sec.groupTimer?.restSeconds ?? 20)}`
               : `${sec.groupTimer?.seconds || 60}s`;
 
           return (
@@ -1068,7 +1071,7 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
           return null;
         }
 
-        if (['fortime', 'amrap', 'emom', 'tabata'].includes(blockTimerType)) {
+        if (['fortime', 'amrap', 'emom', 'tabata', 'onoff'].includes(blockTimerType)) {
           return (
             <div style={{
               background: 'var(--bg-secondary)',
@@ -1105,7 +1108,7 @@ export default function RoutineDetail({ workout, onBack, onOpenTimerWithPreset }
                 </span>
               </div>
               <BoxTimer
-                key={`block_wod_timer_${activeGroupIndex}_${blockTimerType}_${currentSection?.groupTimer?.minutes || 15}`}
+                key={`block_wod_timer_${activeGroupIndex}_${blockTimerType}_${currentSection?.groupTimer?.minutes || 15}_${currentSection?.groupTimer?.workSeconds || 40}_${currentSection?.groupTimer?.restSeconds ?? 20}_${currentSection?.groupTimer?.rounds || 6}`}
                 initialPreset={currentSection?.groupTimer}
               />
             </div>

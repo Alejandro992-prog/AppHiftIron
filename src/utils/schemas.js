@@ -150,15 +150,17 @@ export const SectionSchema = z.object({
     text: cleanText(600).default('')
   }).nullable().optional(),
   groupTimer: z.object({
-    seconds: z.number().min(0).max(3600).default(60),
-    minutes: z.number().min(0).max(180).optional(),
+    seconds: z.number().int().min(0).max(3600).default(60),
+    minutes: z.number().int().min(0).max(180).optional(),
     label: cleanText(100).default('Descanso'),
     type: cleanText(30).default('rest'),
-    rounds: z.number().optional(),
-    intervalSeconds: z.number().optional(),
-    emomIntervalMinutes: z.number().optional(),
-    tabataWorkSeconds: z.number().optional(),
-    tabataRestSeconds: z.number().optional()
+    rounds: z.number().int().min(1).max(99).optional(),
+    intervalSeconds: z.number().int().min(5).max(3600).optional(),
+    emomIntervalMinutes: z.number().int().min(1).max(60).optional(),
+    tabataWorkSeconds: z.number().int().min(1).max(600).optional(),
+    tabataRestSeconds: z.number().int().min(0).max(600).optional(),
+    workSeconds: z.number().int().min(5).max(3600).optional(),
+    restSeconds: z.number().int().min(0).max(3600).optional()
   }).optional().default({ seconds: 60, label: 'Descanso 60s', type: 'rest' }),
   exercises: z.array(ExerciseBlockSchema).max(30).default([])
 });
@@ -195,6 +197,8 @@ export const TimerSettingsSchema = z
     rounds: z.number().int().min(1).max(99).optional(),
     tabataWorkSeconds: z.number().int().min(1).max(600).optional(),
     tabataRestSeconds: z.number().int().min(0).max(600).optional(),
+    workSeconds: z.number().int().min(5).max(3600).optional(),
+    restSeconds: z.number().int().min(0).max(3600).optional(),
     emomIntervalMinutes: z.number().int().min(1).max(60).optional(),
     windowParts: z.array(WindowPartSchema).max(3).optional()
   })

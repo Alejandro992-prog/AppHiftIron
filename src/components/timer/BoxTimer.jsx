@@ -14,6 +14,12 @@ import {
 import confetti from 'canvas-confetti';
 import { boxAudio } from '../../utils/boxAudio';
 import { useWorkouts } from '../../context/WorkoutContext';
+import {
+  clampInt,
+  formatShortDuration,
+  computeOnOffTotalSeconds,
+  advanceOnOffTimer
+} from '../../utils/timerLogic';
 
 // Logo Hift Iron Box exact lilac palette
 const LILAC_PRIMARY = '#7028D8';
@@ -23,6 +29,7 @@ const LILAC_BORDER = '#DDD6FE';
 
 function normalizeMode(type = '') {
   const clean = (type || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (clean.includes('onoff') || clean.includes('workrest')) return 'onoff';
   if (clean.includes('time')) return 'fortime';
   if (clean.includes('amrap')) return 'amrap';
   if (clean.includes('emom')) return 'emom';
@@ -79,6 +86,9 @@ export default function BoxTimer({
   const initialIntervalSec = Math.max(5, Number(initialPreset?.seconds) || Number(initialPreset?.intervalSeconds) || 90);
   const initialTotalMinutes = Math.max(1, Number(initialPreset?.minutes) || 12);
   const initialTotalRounds = Math.max(1, Number(initialPreset?.rounds) || 4);
+  const initialOnOffWork = clampInt(initialPreset?.workSeconds ?? initialPreset?.tabataWorkSeconds, 5, 3600, 40);
+  const initialOnOffRest = clampInt(initialPreset?.restSeconds ?? initialPreset?.tabataRestSeconds, 0, 3600, 20);
+  const initialOnOffRounds = clampInt(initialPreset?.rounds, 1, 99, 6);
 
   const [seconds, setSeconds] = useState(0); // For Time & EMOM
   const [targetMinutes, setTargetMinutes] = useState(initialTotalMinutes);
@@ -89,6 +99,14 @@ export default function BoxTimer({
   const [intervalRemaining, setIntervalRemaining] = useState(initialIntervalSec);
   const [intervalTotalRounds, setIntervalTotalRounds] = useState(initialTotalRounds);
   const [intervalRound, setIntervalRound] = useState(1);
+
+  // ON / OFF configurable state
+  const [onOffWorkSeconds, setOnOffWorkSeconds] = useState(initialOnOffWork);
+  const [onOffRestSeconds, setOnOffRestSeconds] = useState(initialOnOffRest);
+  const [onOffTotalRounds, setOnOffTotalRounds] = useState(initialOnOffRounds);
+  const [onOffRound, setOnOffRound] = useState(1);
+  const [onOffPhase, setOnOffPhase] = useState('on');
+  const [onOffRemaining, setOnOffRemaining] = useState(initialOnOffWork);
 
   // Tabata state
   const [tabataRound, setTabataRound] = useState(1);
@@ -104,6 +122,39 @@ export default function BoxTimer({
   const timerRef = useRef(null);
   const wakeLockRef = useRef(null);
   const lastTimestampRef = useRef(null);
+  const onOffRef = useRef({
+    phase: 'on',
+    remaining: initialOnOffWork,
+    round: 1,
+    totalRounds: initialOnOffRounds,
+    workSeconds: initialOnOffWork,
+    restSeconds: initialOnOffRest,
+    completedRounds: 0,
+    finished: false
+  });
+
+  const applyOnOffConfig = useCallback((nextWork, nextRest, nextRounds) => {
+    const w = clampInt(nextWork, 5, 3600, 40);
+    const rst = clampInt(nextRest, 0, 3600, 20);
+    const r = clampInt(nextRounds, 1, 99, 6);
+    setOnOffWorkSeconds(w);
+    setOnOffRestSeconds(rst);
+    setOnOffTotalRounds(r);
+    setOnOffRound(1);
+    setOnOffPhase('on');
+    setOnOffRemaining(w);
+    setCompletedRounds(0);
+    onOffRef.current = {
+      phase: 'on',
+      remaining: w,
+      round: 1,
+      totalRounds: r,
+      workSeconds: w,
+      restSeconds: rst,
+      completedRounds: 0,
+      finished: false
+    };
+  }, []);
 
   const resetTimer = useCallback((customInterval = intervalDuration, customMinutes = targetMinutes) => {
     setIsRunning(false);
@@ -113,11 +164,24 @@ export default function BoxTimer({
     setRemainingSeconds(customMinutes * 60);
     setIntervalRemaining(customInterval);
     setIntervalRound(1);
+    setOnOffRound(1);
+    setOnOffPhase('on');
+    setOnOffRemaining(onOffWorkSeconds);
+    onOffRef.current = {
+      phase: 'on',
+      remaining: onOffWorkSeconds,
+      round: 1,
+      totalRounds: onOffTotalRounds,
+      workSeconds: onOffWorkSeconds,
+      restSeconds: onOffRestSeconds,
+      completedRounds: 0,
+      finished: false
+    };
     setTabataRound(1);
     setIsTabataWork(true);
     setTabataIntervalSeconds(20);
     setCompletedRounds(0);
-  }, [prepDuration, targetMinutes, intervalDuration]);
+  }, [prepDuration, targetMinutes, intervalDuration, onOffWorkSeconds, onOffRestSeconds, onOffTotalRounds]);
 
   // Wake Lock móvil
   useEffect(() => {
@@ -170,6 +234,9 @@ export default function BoxTimer({
       const nextMins = Math.max(1, Number(initialPreset.minutes) || Math.ceil((Number(initialPreset.seconds) || 720) / 60));
       const nextInt = Math.max(5, Number(initialPreset.seconds) || Number(initialPreset.intervalSeconds) || 90);
       const nextRounds = Math.max(1, Number(initialPreset.rounds) || 4);
+      const nextOnOffWork = clampInt(initialPreset.workSeconds ?? initialPreset.tabataWorkSeconds, 5, 3600, 40);
+      const nextOnOffRest = clampInt(initialPreset.restSeconds ?? initialPreset.tabataRestSeconds, 0, 3600, 20);
+      const nextOnOffRounds = clampInt(initialPreset.rounds, 1, 99, 6);
 
       setMode(nextMode);
       setTargetMinutes(nextMins);
@@ -182,6 +249,22 @@ export default function BoxTimer({
       setRemainingSeconds(nextMins * 60);
       setIntervalRemaining(nextInt);
       setIntervalRound(1);
+      setOnOffWorkSeconds(nextOnOffWork);
+      setOnOffRestSeconds(nextOnOffRest);
+      setOnOffTotalRounds(nextOnOffRounds);
+      setOnOffRound(1);
+      setOnOffPhase('on');
+      setOnOffRemaining(nextOnOffWork);
+      onOffRef.current = {
+        phase: 'on',
+        remaining: nextOnOffWork,
+        round: 1,
+        totalRounds: nextOnOffRounds,
+        workSeconds: nextOnOffWork,
+        restSeconds: nextOnOffRest,
+        completedRounds: 0,
+        finished: false
+      };
       setTabataRound(1);
       setIsTabataWork(true);
       setTabataIntervalSeconds(20);
@@ -306,6 +389,27 @@ export default function BoxTimer({
           else if (nextSec === 1) boxAudio.playCountdownBeep(850);
           return nextSec;
         });
+      } else if (mode === 'onoff') {
+        const next = advanceOnOffTimer(onOffRef.current, secondsPassed);
+        onOffRef.current = next;
+        setOnOffPhase(next.phase);
+        setOnOffRemaining(next.remaining);
+        setOnOffRound(next.round);
+        setCompletedRounds(next.completedRounds);
+
+        if (next.event === 'to_off') {
+          boxAudio.playRestSignal();
+          boxAudio.speak('Descanso');
+        } else if (next.event === 'to_on') {
+          boxAudio.playWorkSignal();
+          boxAudio.speak(`Ronda ${next.round}`);
+        } else if (next.event === 'finished') {
+          setIsRunning(false);
+          boxAudio.playTimeCap();
+          confetti({ particleCount: 100, spread: 80, colors: [LILAC_PRIMARY, LILAC_SECONDARY, '#10b981'] });
+        } else if (next.countdownTick) {
+          boxAudio.playCountdownBeep(next.countdownTick === 1 ? 850 : 750);
+        }
       } else if (mode === 'tabata') {
         setTabataIntervalSeconds(prev => {
           if (prev <= 1) {
@@ -345,11 +449,15 @@ export default function BoxTimer({
 
   const handleStartOrResume = () => {
     boxAudio.getAudioContext();
+    if (mode === 'onoff' && onOffRef.current?.finished) {
+      applyOnOffConfig(onOffWorkSeconds, onOffRestSeconds, onOffTotalRounds);
+    }
     const isAtInitialZero =
       (mode === 'fortime' && seconds === 0) ||
       (mode === 'amrap' && remainingSeconds === targetMinutes * 60) ||
       (mode === 'emom' && seconds === 0) ||
       (mode === 'interval' && intervalRemaining === intervalDuration && intervalRound === 1) ||
+      (mode === 'onoff' && (onOffRef.current?.finished || (onOffRound === 1 && onOffPhase === 'on' && onOffRemaining === onOffWorkSeconds))) ||
       (mode === 'tabata' && tabataRound === 1 && tabataIntervalSeconds === 20 && isTabataWork);
 
     if (isAtInitialZero && prepDuration > 0) {
@@ -424,6 +532,10 @@ export default function BoxTimer({
     if (mode === 'interval') {
       return Math.max(0, Math.min(1, intervalRemaining / Math.max(1, intervalDuration)));
     }
+    if (mode === 'onoff') {
+      const maxOnOff = Math.max(1, onOffPhase === 'on' ? onOffWorkSeconds : onOffRestSeconds);
+      return Math.max(0, Math.min(1, onOffRemaining / maxOnOff));
+    }
     if (mode === 'tabata') {
       const maxInt = isTabataWork ? 20 : 10;
       return Math.max(0, Math.min(1, tabataIntervalSeconds / maxInt));
@@ -431,11 +543,15 @@ export default function BoxTimer({
     // fortime: pulso cada 60s
     const cycle = seconds % 60;
     return isRunning ? (cycle === 0 ? 1 : cycle / 60) : 0.72;
-  }, [isPrep, prepSeconds, prepDuration, mode, targetMinutes, remainingSeconds, seconds, intervalRemaining, intervalDuration, isTabataWork, tabataIntervalSeconds, isRunning]);
+  }, [isPrep, prepSeconds, prepDuration, mode, targetMinutes, remainingSeconds, seconds, intervalRemaining, intervalDuration, onOffPhase, onOffRemaining, onOffWorkSeconds, onOffRestSeconds, isTabataWork, tabataIntervalSeconds, isRunning]);
 
   const RING_RADIUS = 92;
   const RING_CIRC = 2 * Math.PI * RING_RADIUS;
   const ringOffset = RING_CIRC * (1 - ringProgress);
+  const ringStrokeColor =
+    mode === 'onoff' && isRunning && !isPrep
+      ? (onOffPhase === 'on' ? '#059669' : '#d97706')
+      : LILAC_PRIMARY;
 
   const badgeText =
     initialPreset?.label ||
@@ -443,21 +559,29 @@ export default function BoxTimer({
       ? `AMRAP ${targetMinutes}:00`
       : mode === 'emom'
         ? `EMOM ${targetMinutes}:00`
-        : mode === 'tabata'
-          ? 'TABATA 04:00'
-          : mode === 'interval'
-            ? `CADA ${formatTime(intervalDuration)}`
-            : 'FOR TIME');
+        : mode === 'onoff'
+          ? `ON/OFF · ${formatShortDuration(onOffWorkSeconds)} / ${formatShortDuration(onOffRestSeconds)}`
+          : mode === 'tabata'
+            ? 'TABATA 04:00'
+            : mode === 'interval'
+              ? `CADA ${formatTime(intervalDuration)}`
+              : 'FOR TIME');
 
   const centerStatusLabel = isPrep
     ? 'PREPARADOS'
     : isRunning
-      ? mode === 'tabata'
-        ? isTabataWork
-          ? 'EN CURSO · TRABAJO'
-          : 'EN CURSO · DESCANSO'
-        : 'EN CURSO'
-      : 'LISTO / EN PAUSA';
+      ? mode === 'onoff'
+        ? onOffPhase === 'on'
+          ? 'EN CURSO · ON · TRABAJO'
+          : 'EN CURSO · OFF · DESCANSO'
+        : mode === 'tabata'
+          ? isTabataWork
+            ? 'EN CURSO · TRABAJO'
+            : 'EN CURSO · DESCANSO'
+          : 'EN CURSO'
+      : mode === 'onoff'
+        ? (onOffPhase === 'on' ? 'LISTO · FASE ON' : 'LISTO · FASE OFF')
+        : 'LISTO / EN PAUSA';
 
   const mainTimeStr = isPrep
     ? `00:${String(prepSeconds).padStart(2, '0')}`
@@ -469,7 +593,9 @@ export default function BoxTimer({
           ? formatTime(60 - (seconds % 60) === 60 ? 60 : 60 - (seconds % 60))
           : mode === 'interval'
             ? formatTime(intervalRemaining)
-            : `00:${String(tabataIntervalSeconds).padStart(2, '0')}`;
+            : mode === 'onoff'
+              ? formatTime(onOffRemaining)
+              : `00:${String(tabataIntervalSeconds).padStart(2, '0')}`;
 
   const subCapLabel = isPrep
     ? `SALIDA EN ${prepSeconds}s`
@@ -479,9 +605,11 @@ export default function BoxTimer({
         ? `MINUTO ${Math.min(targetMinutes, Math.floor(seconds / 60) + 1)}/${targetMinutes}`
         : mode === 'interval'
           ? `RONDA ${intervalRound}/${intervalTotalRounds}`
-          : mode === 'tabata'
-            ? `RONDA ${tabataRound}/8`
-            : 'TIEMPO TRANSCURRIDO';
+          : mode === 'onoff'
+            ? `RONDA ${onOffRound}/${onOffTotalRounds} · ${onOffPhase === 'on' ? 'TRABAJO' : 'DESCANSO'}`
+            : mode === 'tabata'
+              ? `RONDA ${tabataRound}/8`
+              : 'TIEMPO TRANSCURRIDO';
 
   return (
     <div
@@ -602,7 +730,7 @@ export default function BoxTimer({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
+            gridTemplateColumns: 'repeat(5, 1fr)',
             gap: '4px',
             background: '#f8fafc',
             padding: '4px',
@@ -614,7 +742,8 @@ export default function BoxTimer({
             { id: 'fortime', label: 'FOR TIME' },
             { id: 'amrap', label: 'AMRAP' },
             { id: 'emom', label: 'EMOM' },
-            { id: 'tabata', label: 'TABATA' }
+            { id: 'tabata', label: 'TABATA' },
+            { id: 'onoff', label: 'ON / OFF' }
           ].map(m => {
             const active = mode === m.id;
             return (
@@ -626,12 +755,13 @@ export default function BoxTimer({
                   resetTimer();
                 }}
                 style={{
-                  padding: '7px 4px',
+                  padding: '7px 2px',
                   borderRadius: '8px',
-                  fontSize: '10.5px',
+                  fontSize: '10px',
                   fontWeight: '800',
                   background: active ? LILAC_PRIMARY : 'transparent',
-                  color: active ? '#ffffff' : '#52525b'
+                  color: active ? '#ffffff' : '#52525b',
+                  cursor: 'pointer'
                 }}
               >
                 {m.label}
@@ -658,12 +788,12 @@ export default function BoxTimer({
               cy="108"
               r={RING_RADIUS}
               fill="none"
-              stroke={LILAC_PRIMARY}
+              stroke={ringStrokeColor}
               strokeWidth="10"
               strokeLinecap="round"
               strokeDasharray={RING_CIRC}
               strokeDashoffset={ringOffset}
-              style={{ transition: 'stroke-dashoffset 0.35s linear' }}
+              style={{ transition: 'stroke-dashoffset 0.35s linear, stroke 0.25s ease' }}
             />
           </svg>
 
@@ -684,7 +814,7 @@ export default function BoxTimer({
                 fontSize: '10.5px',
                 fontWeight: '900',
                 letterSpacing: '0.12em',
-                color: LILAC_PRIMARY,
+                color: ringStrokeColor,
                 textTransform: 'uppercase',
                 marginBottom: '2px'
               }}
@@ -931,6 +1061,219 @@ export default function BoxTimer({
                 {p === 0 ? 'Directo' : `${p}s`}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Ajustes rápidos ON / OFF cuando está parado */}
+      {!isRunning && !isPrep && mode === 'onoff' && !workoutContextData && (
+        <div
+          style={{
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+          }}
+        >
+          {/* Tiempo ON (Trabajo) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: '900', color: '#059669', textTransform: 'uppercase' }}>
+                Tiempo ON (Trabajo): {formatTime(onOffWorkSeconds)}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <input
+                  type="number"
+                  min="0"
+                  max="60"
+                  aria-label="Minutos ON"
+                  value={Math.floor(onOffWorkSeconds / 60)}
+                  onChange={(e) => {
+                    const m = clampInt(e.target.value, 0, 60, 0);
+                    const s = onOffWorkSeconds % 60;
+                    applyOnOffConfig(Math.max(5, m * 60 + s), onOffRestSeconds, onOffTotalRounds);
+                  }}
+                  style={{ width: '44px', padding: '3px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#64748b' }}>m</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="59"
+                  aria-label="Segundos ON"
+                  value={onOffWorkSeconds % 60}
+                  onChange={(e) => {
+                    const m = Math.floor(onOffWorkSeconds / 60);
+                    const s = clampInt(e.target.value, 0, 59, 0);
+                    applyOnOffConfig(Math.max(5, m * 60 + s), onOffRestSeconds, onOffTotalRounds);
+                  }}
+                  style={{ width: '44px', padding: '3px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#64748b' }}>s</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+              {[20, 30, 40, 45, 60, 90, 120, 180].map(sec => {
+                const active = onOffWorkSeconds === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => applyOnOffConfig(sec, onOffRestSeconds, onOffTotalRounds)}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: '8px',
+                      fontSize: '11px',
+                      fontWeight: '800',
+                      background: active ? '#059669' : '#ffffff',
+                      color: active ? '#ffffff' : '#09090b',
+                      border: active ? '1px solid #059669' : '1px solid #e2e8f0',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {formatShortDuration(sec)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tiempo OFF (Descanso) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: '900', color: '#d97706', textTransform: 'uppercase' }}>
+                Tiempo OFF (Descanso): {formatTime(onOffRestSeconds)}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <input
+                  type="number"
+                  min="0"
+                  max="60"
+                  aria-label="Minutos OFF"
+                  value={Math.floor(onOffRestSeconds / 60)}
+                  onChange={(e) => {
+                    const m = clampInt(e.target.value, 0, 60, 0);
+                    const s = onOffRestSeconds % 60;
+                    applyOnOffConfig(onOffWorkSeconds, m * 60 + s, onOffTotalRounds);
+                  }}
+                  style={{ width: '44px', padding: '3px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#64748b' }}>m</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="59"
+                  aria-label="Segundos OFF"
+                  value={onOffRestSeconds % 60}
+                  onChange={(e) => {
+                    const m = Math.floor(onOffRestSeconds / 60);
+                    const s = clampInt(e.target.value, 0, 59, 0);
+                    applyOnOffConfig(onOffWorkSeconds, m * 60 + s, onOffTotalRounds);
+                  }}
+                  style={{ width: '44px', padding: '3px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', color: '#64748b' }}>s</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+              {[0, 10, 15, 20, 30, 45, 60, 120].map(sec => {
+                const active = onOffRestSeconds === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => applyOnOffConfig(onOffWorkSeconds, sec, onOffTotalRounds)}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: '8px',
+                      fontSize: '11px',
+                      fontWeight: '800',
+                      background: active ? '#d97706' : '#ffffff',
+                      color: active ? '#ffffff' : '#09090b',
+                      border: active ? '1px solid #d97706' : '1px solid #e2e8f0',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {sec === 0 ? '0s' : formatShortDuration(sec)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Rondas y Cuenta Previa */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', paddingTop: '2px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '10.5px', fontWeight: '800', color: '#52525b', textTransform: 'uppercase' }}>
+                Rondas:
+              </span>
+              {[4, 6, 8, 10, 12].map(r => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => applyOnOffConfig(onOffWorkSeconds, onOffRestSeconds, r)}
+                  style={{
+                    padding: '4px 8px',
+                    borderRadius: '8px',
+                    fontSize: '11px',
+                    fontWeight: '800',
+                    background: onOffTotalRounds === r ? LILAC_PRIMARY : '#ffffff',
+                    color: onOffTotalRounds === r ? '#ffffff' : '#09090b',
+                    border: '1px solid #e2e8f0',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {r}
+                </button>
+              ))}
+              <input
+                type="number"
+                min="1"
+                max="99"
+                aria-label="Número de rondas"
+                value={onOffTotalRounds}
+                onChange={(e) => applyOnOffConfig(onOffWorkSeconds, onOffRestSeconds, clampInt(e.target.value, 1, 99, 6))}
+                style={{ width: '44px', padding: '3px 4px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '11.5px', fontWeight: '800', textAlign: 'center' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              {[0, 3, 10].map(p => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    setPrepDuration(p);
+                    setPrepSeconds(p);
+                  }}
+                  style={{
+                    padding: '4px 7px',
+                    borderRadius: '8px',
+                    fontSize: '10.5px',
+                    fontWeight: '800',
+                    background: prepDuration === p ? '#09090b' : '#ffffff',
+                    color: prepDuration === p ? '#ffffff' : '#52525b',
+                    border: '1px solid #e2e8f0',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {p === 0 ? 'Directo' : `${p}s`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{
+            fontSize: '11px',
+            fontWeight: '700',
+            color: '#475569',
+            borderTop: '1px solid #e2e8f0',
+            paddingTop: '6px'
+          }}>
+            {onOffTotalRounds} rondas · {formatTime(onOffWorkSeconds)} ON / {formatTime(onOffRestSeconds)} OFF · Total {formatTime(computeOnOffTotalSeconds(onOffWorkSeconds, onOffRestSeconds, onOffTotalRounds))}
           </div>
         </div>
       )}

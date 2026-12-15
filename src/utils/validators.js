@@ -13,6 +13,7 @@ import {
   GroupPayloadSchema
 } from './schemas';
 import { deriveZoneFromVisibility } from './workoutVisibility';
+import { clampInt } from './timerLogic';
 
 export const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -306,15 +307,17 @@ export function validateWorkoutPayload(workout) {
         ? { title: sec.callout.title || '', text: sec.callout.text || '' }
         : null,
       groupTimer: sec.groupTimer && typeof sec.groupTimer === 'object' ? {
-        seconds: Math.max(0, Math.min(3600, Number(sec.groupTimer.seconds) || 60)),
-        minutes: sec.groupTimer.minutes !== undefined ? Number(sec.groupTimer.minutes) : undefined,
+        seconds: clampInt(sec.groupTimer.seconds, 0, 3600, 60),
+        minutes: sec.groupTimer.minutes !== undefined ? clampInt(sec.groupTimer.minutes, 0, 180, 12) : undefined,
         label: sec.groupTimer.label || 'Descanso',
         type: sec.groupTimer.type || 'rest',
-        rounds: sec.groupTimer.rounds !== undefined ? Number(sec.groupTimer.rounds) : undefined,
-        intervalSeconds: sec.groupTimer.intervalSeconds !== undefined ? Number(sec.groupTimer.intervalSeconds) : undefined,
-        emomIntervalMinutes: sec.groupTimer.emomIntervalMinutes !== undefined ? Number(sec.groupTimer.emomIntervalMinutes) : undefined,
-        tabataWorkSeconds: sec.groupTimer.tabataWorkSeconds !== undefined ? Number(sec.groupTimer.tabataWorkSeconds) : undefined,
-        tabataRestSeconds: sec.groupTimer.tabataRestSeconds !== undefined ? Number(sec.groupTimer.tabataRestSeconds) : undefined
+        rounds: sec.groupTimer.rounds !== undefined ? clampInt(sec.groupTimer.rounds, 1, 99, 6) : undefined,
+        intervalSeconds: sec.groupTimer.intervalSeconds !== undefined ? clampInt(sec.groupTimer.intervalSeconds, 5, 3600, 60) : undefined,
+        emomIntervalMinutes: sec.groupTimer.emomIntervalMinutes !== undefined ? clampInt(sec.groupTimer.emomIntervalMinutes, 1, 60, 1) : undefined,
+        tabataWorkSeconds: sec.groupTimer.tabataWorkSeconds !== undefined ? clampInt(sec.groupTimer.tabataWorkSeconds, 1, 600, 20) : undefined,
+        tabataRestSeconds: sec.groupTimer.tabataRestSeconds !== undefined ? clampInt(sec.groupTimer.tabataRestSeconds, 0, 600, 10) : undefined,
+        workSeconds: sec.groupTimer.workSeconds !== undefined ? clampInt(sec.groupTimer.workSeconds, 5, 3600, 40) : undefined,
+        restSeconds: sec.groupTimer.restSeconds !== undefined ? clampInt(sec.groupTimer.restSeconds, 0, 3600, 20) : undefined
       } : { seconds: 60, label: 'Descanso 60s', type: 'rest' },
       exercises: cleanExercises
     };
@@ -333,6 +336,22 @@ export function validateWorkoutPayload(workout) {
     ? String(workout.zone).trim()
     : (deriveZoneFromVisibility(cleanVisibility) ?? 'traditional');
 
+  const rawTimerSettings = workout.timerSettings || workout.timer_settings || {};
+  const cleanTimerSettings = rawTimerSettings && typeof rawTimerSettings === 'object'
+    ? {
+        ...rawTimerSettings,
+        ...(rawTimerSettings.minutes !== undefined ? { minutes: clampInt(rawTimerSettings.minutes, 0, 180, 12) } : {}),
+        ...(rawTimerSettings.seconds !== undefined ? { seconds: clampInt(rawTimerSettings.seconds, 0, 3600, 60) } : {}),
+        ...(rawTimerSettings.intervalSeconds !== undefined ? { intervalSeconds: clampInt(rawTimerSettings.intervalSeconds, 0, 3600, 60) } : {}),
+        ...(rawTimerSettings.rounds !== undefined ? { rounds: clampInt(rawTimerSettings.rounds, 1, 99, 6) } : {}),
+        ...(rawTimerSettings.tabataWorkSeconds !== undefined ? { tabataWorkSeconds: clampInt(rawTimerSettings.tabataWorkSeconds, 1, 600, 20) } : {}),
+        ...(rawTimerSettings.tabataRestSeconds !== undefined ? { tabataRestSeconds: clampInt(rawTimerSettings.tabataRestSeconds, 0, 600, 10) } : {}),
+        ...(rawTimerSettings.workSeconds !== undefined ? { workSeconds: clampInt(rawTimerSettings.workSeconds, 5, 3600, 40) } : {}),
+        ...(rawTimerSettings.restSeconds !== undefined ? { restSeconds: clampInt(rawTimerSettings.restSeconds, 0, 3600, 20) } : {}),
+        ...(rawTimerSettings.emomIntervalMinutes !== undefined ? { emomIntervalMinutes: clampInt(rawTimerSettings.emomIntervalMinutes, 1, 60, 1) } : {})
+      }
+    : {};
+
   const raw = {
     id: workout.id ? sanitizeText(workout.id, 80) : generateSecureId('wod'),
     visibility: cleanVisibility,
@@ -348,7 +367,7 @@ export function validateWorkoutPayload(workout) {
     sections: cleanSections,
     view_mode: workout.viewMode || workout.view_mode || 'structured',
     classic_content: workout.classicContent !== undefined ? workout.classicContent : (workout.classic_content || ''),
-    timer_settings: workout.timerSettings || workout.timer_settings || {},
+    timer_settings: cleanTimerSettings,
     updated_at: new Date().toISOString()
   };
 

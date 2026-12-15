@@ -37,7 +37,7 @@ export default function InlineBlockTimer({
   nextBlockLabel = ''
 }) {
   const timerType = groupTimer?.type || 'none';
-  const isWodTimer = ['fortime', 'amrap', 'emom', 'tabata'].includes(timerType);
+  const isWodTimer = ['fortime', 'amrap', 'emom', 'tabata', 'onoff'].includes(timerType);
   const lilac = '#7028D8';
 
   const initialSeconds = Math.max(5, Number(groupTimer?.seconds) || 60);
