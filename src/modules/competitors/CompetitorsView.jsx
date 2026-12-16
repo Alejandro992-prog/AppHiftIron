@@ -18,7 +18,7 @@ import CompetitorAdaptationCard from '../../components/competitors/CompetitorAda
 import { shiftWeekKey } from '../../utils/weekManager';
 
 export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWithPreset }) {
-  const { currentUser, canAccessZone, isAdmin } = useAuth();
+  const { currentUser, canAccessZone, isAdmin, isImpersonatingAthlete } = useAuth();
   const { 
     setActiveZone, 
     competitorWorkouts, 
@@ -44,7 +44,6 @@ export default function CompetitorsView({ onOpenTimerWithPreset: _onOpenTimerWit
   const autoOpenedRef = useRef(false);
 
   // Daily Fatigue / Readiness Check
-  const { isImpersonatingAthlete } = useAuth();
   const todayEntry = getTodayReadiness(currentUser?.id);
   const isCoachOrAdmin = (isAdmin && !isImpersonatingAthlete) || currentUser?.role === 'admin' || currentUser?.role === 'coach';
   const hasAccess = canAccessZone('competitors');

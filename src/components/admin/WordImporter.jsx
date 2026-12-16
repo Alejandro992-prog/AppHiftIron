@@ -88,6 +88,9 @@ async function fileToJpegBase64Part(file) {
     const maxDim = 1350;
     let w = img.naturalWidth || img.width;
     let h = img.naturalHeight || img.height;
+    if (w <= 0 || h <= 0 || w > 12000 || h > 12000 || w * h > 40_000_000) {
+      throw new Error('Las dimensiones de la imagen superan el límite seguro permitido.');
+    }
     if (w > maxDim || h > maxDim) {
       const ratio = Math.min(maxDim / w, maxDim / h);
       w = Math.max(64, Math.round(w * ratio));

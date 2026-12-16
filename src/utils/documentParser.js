@@ -44,11 +44,36 @@ export async function extractTextFromFile(file) {
   const fileName = (file.name || '').toLowerCase();
 
   if (fileName.endsWith('.pdf')) {
+    if (typeof file.arrayBuffer === 'function') {
+      const header = new Uint8Array((await file.arrayBuffer()).slice(0, 5));
+      const isPdfMagic =
+        header.length >= 5 &&
+        header[0] === 0x25 &&
+        header[1] === 0x50 &&
+        header[2] === 0x44 &&
+        header[3] === 0x46 &&
+        header[4] === 0x2d;
+      if (!isPdfMagic) {
+        throw new Error('El archivo no tiene una cabecera PDF válida.');
+      }
+    }
     const text = await extractTextFromPdf(file);
     return { text, fileType: 'pdf' };
   }
 
   if (fileName.endsWith('.docx')) {
+    if (typeof file.arrayBuffer === 'function') {
+      const header = new Uint8Array((await file.arrayBuffer()).slice(0, 4));
+      const isZipMagic =
+        header.length >= 4 &&
+        header[0] === 0x50 &&
+        header[1] === 0x4b &&
+        header[2] === 0x03 &&
+        header[3] === 0x04;
+      if (!isZipMagic) {
+        throw new Error('El archivo no tiene una cabecera DOCX válida.');
+      }
+    }
     const text = await extractTextFromDocx(file);
     return { text, fileType: 'docx' };
   }

@@ -798,14 +798,11 @@ DROP POLICY IF EXISTS "Public access for readiness_logs" ON public.readiness_log
 DROP POLICY IF EXISTS "readiness_select" ON public.readiness_logs;
 CREATE POLICY "readiness_select" ON public.readiness_logs
   FOR SELECT TO authenticated USING (
-    athlete_id = (select auth.uid())
-    OR (
-      public.is_admin()
-      AND EXISTS (
-        SELECT 1 FROM public.user_consents
-        WHERE public.user_consents.athlete_id = public.readiness_logs.athlete_id
-          AND public.user_consents.health_readiness = TRUE
-      )
+    (athlete_id = (select auth.uid()) OR public.is_admin())
+    AND EXISTS (
+      SELECT 1 FROM public.user_consents uc
+      WHERE uc.athlete_id = public.readiness_logs.athlete_id
+        AND uc.health_readiness = TRUE
     )
   );
 
@@ -1623,57 +1620,7 @@ VALUES
     ('44444444-4444-4444-a444-444444444444', 'Bono 8 Sesiones', 'Ideal para atletas que combinan con otros deportes (2 días / semana)', 'sessions', 5000, 30, 8, '["competitors", "traditional"]'::jsonb, true)
 ON CONFLICT (id) DO NOTHING;
 
--- ============================================================================
--- 24. APROVISIONAMIENTO Y PROMOCIÓN AUTOMÁTICA DE SUPERADMINISTRADOR
---     Cuenta: jx.pedrosa@gmail.com
--- ============================================================================
-DO $$
-DECLARE
-  v_superadmin_id UUID;
-BEGIN
-  SELECT id INTO v_superadmin_id
-  FROM auth.users
-  WHERE lower(email) = 'jx.pedrosa@gmail.com'
-  LIMIT 1;
-
-  IF v_superadmin_id IS NOT NULL THEN
-    -- Confirmar email automáticamente y asignar claims de Superadministrador en auth.users
-    UPDATE auth.users
-    SET email_confirmed_at = COALESCE(email_confirmed_at, NOW()),
-        raw_app_meta_data = COALESCE(raw_app_meta_data, '{}'::jsonb) ||
-          '{"role": "admin", "is_superadmin": true, "access_zones": ["competitors", "traditional"], "membership": "Superadministrador & Head Coach"}'::jsonb,
-        raw_user_meta_data = COALESCE(raw_user_meta_data, '{}'::jsonb) ||
-          '{"name": "J. Pedrosa (Superadmin)", "role": "admin"}'::jsonb,
-        updated_at = NOW()
-    WHERE id = v_superadmin_id;
-
-    -- Asegurar perfil con rol 'admin' en public.athletes
-    INSERT INTO public.athletes (
-      id, email, username, name, role, membership, access_zones, avatar, focus, onboarding_completed, billing_status
-    ) VALUES (
-      v_superadmin_id,
-      'jx.pedrosa@gmail.com',
-      'jx.pedrosa',
-      'J. Pedrosa (Superadmin)',
-      'admin',
-      'Superadministrador & Head Coach',
-      '["competitors", "traditional"]'::jsonb,
-      'JP',
-      'Superadministración Global del Box',
-      true,
-      'active'
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      role = 'admin',
-      name = 'J. Pedrosa (Superadmin)',
-      membership = 'Superadministrador & Head Coach',
-      access_zones = '["competitors", "traditional"]'::jsonb,
-      onboarding_completed = true,
-      billing_status = 'active',
-      avatar = 'JP',
-      updated_at = NOW();
-  END IF;
-END $$;
+-- (Las promociones a administrador se ejecutan únicamente mediante promote_user_to_admin vía service_role.)
 
 
 

@@ -139,6 +139,19 @@ export const ExerciseBlockSchema = z.object({
   rx: cleanText(120).optional()
 });
 
+const TimerTypeEnum = z.enum([
+  'rest',
+  'amrap',
+  'emom',
+  'fortime',
+  'for_time',
+  'tabata',
+  'onoff',
+  'interval',
+  'none',
+  'stopwatch'
+]);
+
 export const SectionSchema = z.object({
   name: cleanText(160).default('BLOQUE 1'),
   subtitle: cleanText(200).optional().default(''),
@@ -153,7 +166,7 @@ export const SectionSchema = z.object({
     seconds: z.number().int().min(0).max(3600).default(60),
     minutes: z.number().int().min(0).max(180).optional(),
     label: cleanText(100).default('Descanso'),
-    type: cleanText(30).default('rest'),
+    type: TimerTypeEnum.default('rest'),
     rounds: z.number().int().min(1).max(99).optional(),
     intervalSeconds: z.number().int().min(5).max(3600).optional(),
     emomIntervalMinutes: z.number().int().min(1).max(60).optional(),
@@ -189,11 +202,11 @@ export const TimerSettingsSchema = z
     brandHeader: cleanText(120).optional(),
     sessionMeta: cleanText(120).optional(),
     footerNote: cleanText(120).optional(),
-    type: cleanText(30).optional(),
+    type: TimerTypeEnum.optional(),
     label: cleanText(100).optional(),
-    minutes: z.number().min(0).max(180).optional(),
-    seconds: z.number().min(0).max(3600).optional(),
-    intervalSeconds: z.number().min(0).max(3600).optional(),
+    minutes: z.number().int().min(0).max(180).optional(),
+    seconds: z.number().int().min(0).max(3600).optional(),
+    intervalSeconds: z.number().int().min(0).max(3600).optional(),
     rounds: z.number().int().min(1).max(99).optional(),
     tabataWorkSeconds: z.number().int().min(1).max(600).optional(),
     tabataRestSeconds: z.number().int().min(0).max(600).optional(),

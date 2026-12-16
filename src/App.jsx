@@ -414,6 +414,7 @@ function MainApp() {
             </div>
             <button
               onClick={() => {
+                setActiveWorkoutDetail(null);
                 revertToCoach();
                 setActiveTab('admin');
               }}

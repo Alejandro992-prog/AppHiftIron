@@ -36,6 +36,7 @@ android/*.iml
 android/app/*.iml
 *.jks
 *.keystore
+keystore.properties
 
 # Vercel
 .vercel
